@@ -16,6 +16,8 @@ namespace AutoBlockList.Services.interfaces
 		bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string culture = null);
 		ContentType ConvertMacroToContentType(IMacro macro);
 		ConvertReport CreatePartialView(IMacro macro, string contentTypeAlias);
+		Dictionary<string, object> ConvertMacroParameterValues(Dictionary<string, object> parameters, IContentTypeComposition contentType);
+		string ConvertIdsToUdis(string value, string parameterAlias, string macroAlias);
 		RichTextEditorValue ReplaceMacroWithBlockList(string macroString, Dictionary<string, object> parameters, RichTextConfigurationEditor configEditor, IDataType dataType, ContentType contentType, RichTextEditorValue richTextEditorValue);
 	}
 }
