@@ -410,10 +410,7 @@ namespace AutoBlockList.Services
 			}
 		}
 
-		// Macro picker parameters store integer node IDs (e.g. "1234,5678"), but the Content Picker and
-		// Multinode Treepicker property editors expect UDIs (e.g. "umb://document/{guid}").
-		// Copying the raw value leaves pickers showing "..." in the backoffice and throws
-		// "is not a valid udi" when the value is converted.
+		// Macro picker parameters store int IDs, but these editors expect UDIs.
 		private static readonly HashSet<string> PickerEditorAliases = new(StringComparer.OrdinalIgnoreCase)
 		{
 			PropertyEditors.Aliases.ContentPicker,
@@ -432,8 +429,6 @@ namespace AutoBlockList.Services
 			{
 				if (!propertyTypes.TryGetValue(alias, out var propertyType))
 				{
-					// The content uses a parameter that is not (or no longer) part of the macro definition,
-					// e.g. a renamed parameter. There is no property to store it in, so the value is lost.
 					ReportWarning($"Parameter '{alias}' of macro '{contentType.Alias}' is not a parameter of the macro (renamed or removed?) - its value '{rawValue}' was not converted");
 					continue;
 				}
@@ -457,7 +452,6 @@ namespace AutoBlockList.Services
 
 			foreach (var item in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
 			{
-				// Already a UDI - keep as is.
 				if (UdiParser.TryParse(item, out Udi? existingUdi) && existingUdi != null)
 				{
 					udis.Add(item);
