@@ -1,4 +1,6 @@
 ﻿using System.Text;
+using System.Globalization;
+using Umbraco.Cms.Core.Models.Entities;
 using Newtonsoft.Json;
 using Umbraco.Cms.Core;
 using AutoBlockList.Dtos;
@@ -30,6 +32,7 @@ namespace AutoBlockList.Services
 		private readonly IJsonSerializer _jsonSerializer;
 		private readonly IAutoBlockListContext _hubContext;
 		private readonly IDataTypeService _dataTypeService;
+		private readonly IEntityService _entityService;
 		private readonly IShortStringHelper _shortStringHelper;
 		private readonly IContentTypeService _contentTypeService;
 		private readonly IOptions<AutoBlockListSettings> _autoBlockListSettings;
@@ -52,6 +55,7 @@ namespace AutoBlockList.Services
 			IJsonSerializer jsonSerializer,
 			IAutoBlockListContext hubContext,
 			IDataTypeService dataTypeService,
+			IEntityService entityService,
 			IShortStringHelper shortStringHelper,
 			IContentTypeService contentTypeService,
 			IOptions<AutoBlockListSettings> autoBlockListSettings)
@@ -63,6 +67,7 @@ namespace AutoBlockList.Services
 			_macroService = macroService;
 			_hubContext = hubContext;
 			_dataTypeService = dataTypeService;
+			_entityService = entityService;
 			_shortStringHelper = shortStringHelper;
 			_contentTypeService = contentTypeService;
 			_autoBlockListSettings = autoBlockListSettings;
@@ -405,6 +410,89 @@ namespace AutoBlockList.Services
 			}
 		}
 
+		// Macro picker parameters store integer node IDs (e.g. "1234,5678"), but the Content Picker and
+		// Multinode Treepicker property editors expect UDIs (e.g. "umb://document/{guid}").
+		// Copying the raw value leaves pickers showing "..." in the backoffice and throws
+		// "is not a valid udi" when the value is converted.
+		private static readonly HashSet<string> PickerEditorAliases = new(StringComparer.OrdinalIgnoreCase)
+		{
+			PropertyEditors.Aliases.ContentPicker,
+			PropertyEditors.Aliases.MultiNodeTreePicker,
+		};
+
+		public Dictionary<string, object> ConvertMacroParameterValues(Dictionary<string, object> parameters, IContentTypeComposition contentType)
+		{
+			var propertyTypes = contentType.CompositionPropertyTypes
+				.GroupBy(x => x.Alias, StringComparer.OrdinalIgnoreCase)
+				.ToDictionary(x => x.Key, x => x.First(), StringComparer.OrdinalIgnoreCase);
+
+			var result = new Dictionary<string, object>(parameters);
+
+			foreach (var (alias, rawValue) in parameters)
+			{
+				if (!propertyTypes.TryGetValue(alias, out var propertyType))
+				{
+					// The content uses a parameter that is not (or no longer) part of the macro definition,
+					// e.g. a renamed parameter. There is no property to store it in, so the value is lost.
+					ReportWarning($"Parameter '{alias}' of macro '{contentType.Alias}' is not a parameter of the macro (renamed or removed?) - its value '{rawValue}' was not converted");
+					continue;
+				}
+
+				if (!PickerEditorAliases.Contains(propertyType.PropertyEditorAlias)
+					|| rawValue is not string value
+					|| string.IsNullOrWhiteSpace(value))
+				{
+					continue;
+				}
+
+				result[alias] = ConvertIdsToUdis(value, alias, contentType.Alias);
+			}
+
+			return result;
+		}
+
+		public string ConvertIdsToUdis(string value, string parameterAlias, string macroAlias)
+		{
+			var udis = new List<string>();
+
+			foreach (var item in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+			{
+				// Already a UDI - keep as is.
+				if (UdiParser.TryParse(item, out Udi? existingUdi) && existingUdi != null)
+				{
+					udis.Add(item);
+					continue;
+				}
+
+				IEntitySlim? entity = null;
+				if (int.TryParse(item, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
+					entity = _entityService.Get(id);
+				else if (Guid.TryParse(item, out var key))
+					entity = _entityService.Get(key);
+
+				if (entity == null)
+				{
+					ReportWarning($"Parameter '{parameterAlias}' of macro '{macroAlias}': '{item}' could not be resolved to a node (deleted?) - item removed");
+					continue;
+				}
+
+				var udiType = Umbraco.Cms.Core.Models.ObjectTypes.GetUmbracoObjectType(entity.NodeObjectType).GetUdiType();
+				udis.Add(Udi.Create(udiType, entity.Key).ToString());
+			}
+
+			return string.Join(",", udis);
+		}
+
+		private void ReportWarning(string message)
+		{
+			_logger.LogWarning("{Message}", message);
+			_hubContext.Client?.AddReport(new ConvertReport
+			{
+				Task = message,
+				Status = AutoBlockListConstants.Status.Skipped
+			});
+		}
+
 		public RichTextEditorValue ReplaceMacroWithBlockList(string macroString, Dictionary<string, object> parameters, RichTextConfigurationEditor configEditor, IDataType dataType, ContentType contentType, RichTextEditorValue richTextEditorValue)
 		{
 			var currentConfig = dataType.Configuration as RichTextConfiguration;
@@ -433,7 +521,7 @@ namespace AutoBlockList.Services
 			{
 				Udi = contentUdi,
 				ContentTypeKey = contentType.Key,
-				RawPropertyValues = parameters.Where(x => x.Key != "macroAlias").ToDictionary()
+				RawPropertyValues = ConvertMacroParameterValues(parameters.Where(x => x.Key != "macroAlias").ToDictionary(), contentType)
 			});
 
 			var layoutItem = new RichTextBlockLayoutItem()
