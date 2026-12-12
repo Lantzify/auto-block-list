@@ -198,6 +198,7 @@ namespace AutoBlockList.Services
 				_logger.LogError(ex, "Failed to add block list to document type");
 				_hubContext.Client?.Done("failed");
 				convertReport.ErrorMessage = AutoBlockListConstants.CheckLogs;
+				convertReport.Status = AutoBlockListConstants.Status.Failed;
 			}
 
 			_hubContext.Client?.AddReport(convertReport);
