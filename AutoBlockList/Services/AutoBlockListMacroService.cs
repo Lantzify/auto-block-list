@@ -137,16 +137,22 @@ namespace AutoBlockList.Services
 				}
 				
 				var macros = GetMacroStrings(richTextEditorValue.Markup);
+				var converted = false;
 
 				foreach (var macroString in macros)
 				{
-					macroStringReport.Task = $"Converting macro: '{macroString}' to document type {(!string.IsNullOrEmpty(culture) ? $"with culture:{culture}" : "")}";
+					macroStringReport = new ConvertReport
+					{
+						Task = $"Converting macro: '{macroString}' to document type {(!string.IsNullOrEmpty(culture) ? $"with culture:{culture}" : "")}",
+						Status = AutoBlockListConstants.Status.Success
+					};
 
 					_hubContext.Client?.CurrentTask(macroStringReport.Task);
 
 					var parameters = GetParametersFromMacro(macroString);
 					if (!parameters.TryGetValue("macroAlias", out var macroAlias) || string.IsNullOrEmpty(macroAlias?.ToString()))
 					{
+						macroStringReport.Status = AutoBlockListConstants.Status.Failed;
 						macroStringReport.ErrorMessage = "Macro alias parameter is missing.";
 						_hubContext.Client?.AddReport(macroStringReport);
 						continue;
@@ -155,6 +161,7 @@ namespace AutoBlockList.Services
 					var macro = _macroService.GetByAlias(macroAlias.ToString()!);
 					if (macro == null)
 					{
+						macroStringReport.Status = AutoBlockListConstants.Status.Failed;
 						macroStringReport.ErrorMessage = $"Macro with alias '{macroAlias}' not found.";
 						_hubContext.Client?.AddReport(macroStringReport);
 						continue;
@@ -163,12 +170,12 @@ namespace AutoBlockList.Services
 					var contentType = ConvertMacroToContentType(macro);
 					if (contentType == null)
 					{
+						macroStringReport.Status = AutoBlockListConstants.Status.Failed;
 						macroStringReport.ErrorMessage = $"Failed to convert macro '{macro.Name}' to content type.";
 						_hubContext.Client?.AddReport(macroStringReport);
 						continue;
 					}
 
-					macroStringReport.Status = AutoBlockListConstants.Status.Success;
 					_hubContext.Client?.AddReport(macroStringReport);
 
 					var dataConvertReport = new ConvertReport
@@ -190,12 +197,13 @@ namespace AutoBlockList.Services
 					_hubContext.Client?.AddReport(dataConvertReport);
 
 					richTextEditorValue = ReplaceMacroWithBlockList(macroString, parameters, configEditor, dataType, contentType, richTextEditorValue);
+					converted = true;
 
 					var createPartialViewReport = CreatePartialView(macro, contentType.Alias);
 					_hubContext.Client?.AddReport(createPartialViewReport);
 				}
 
-				return RichTextPropertyEditorHelper.SerializeRichTextEditorValue(richTextEditorValue, _jsonSerializer);
+				return converted ? RichTextPropertyEditorHelper.SerializeRichTextEditorValue(richTextEditorValue, _jsonSerializer) : string.Empty;
 			}
 			catch (Exception ex)
 			{
