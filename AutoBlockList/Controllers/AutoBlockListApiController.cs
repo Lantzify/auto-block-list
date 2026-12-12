@@ -200,9 +200,7 @@ namespace AutoBlockList.Controllers
 
 					bool shouldSave = false;
 
-					var tinyMcePropertyTypes = fullContentType.PropertyTypes.Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.TinyMce).ToList();
-					tinyMcePropertyTypes.AddRange(fullContentType.CompositionPropertyTypes.Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.TinyMce));
-					tinyMcePropertyTypes.DistinctBy(x => x.Key);
+					var tinyMcePropertyTypes = fullContentType.CompositionPropertyTypes.Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.TinyMce).ToList();
 
 					foreach (var tinyMceDataType in tinyMcePropertyTypes)
 					{
@@ -230,8 +228,7 @@ namespace AutoBlockList.Controllers
 						}
 					}
 
-					var blockPropertyTypes = fullContentType.PropertyTypes.Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.BlockList || x.PropertyEditorAlias == PropertyEditors.Aliases.BlockGrid).ToList();
-					blockPropertyTypes.AddRange(fullContentType.CompositionPropertyTypes.Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.BlockList || x.PropertyEditorAlias == PropertyEditors.Aliases.BlockGrid));
+					var blockPropertyTypes = fullContentType.CompositionPropertyTypes.Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.BlockList || x.PropertyEditorAlias == PropertyEditors.Aliases.BlockGrid).ToList();
 
 					if (blockPropertyTypes != null && blockPropertyTypes.Any())
 					{

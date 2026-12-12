@@ -44,7 +44,7 @@ namespace AutoBlockList.Services
 			RegexOptions.Compiled);
 
 		private static readonly Regex MacroParametersRegex = new Regex(
-			@"(?is)\b(?<param>\w+)\s*=\s*(?:\\)?['""](?<value>[^'""]*)['""]",
+			@"(?is)\b(?<param>\w+)\s*=\s*(?:\\)?(?<q>['""])(?<value>.*?)\k<q>",
 			RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
 
@@ -91,7 +91,7 @@ namespace AutoBlockList.Services
 
 		public Dictionary<string, object> GetParametersFromMacro(string macroString)
 		{
-			var parameters = new Dictionary<string, object>();
+			var parameters = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
 			if (string.IsNullOrEmpty(macroString))
 				return parameters;
@@ -108,6 +108,10 @@ namespace AutoBlockList.Services
 					parameters[paramName] = paramValue;
 				}
 			}
+
+			// Umbraco also reads the legacy "alias" attribute.
+			if (!parameters.ContainsKey("macroAlias") && parameters.Remove("alias", out var legacyAlias))
+				parameters["macroAlias"] = legacyAlias;
 
 			return parameters;
 		}
@@ -141,17 +145,17 @@ namespace AutoBlockList.Services
 					_hubContext.Client?.CurrentTask(macroStringReport.Task);
 
 					var parameters = GetParametersFromMacro(macroString);
-					if (string.IsNullOrEmpty(parameters["macroAlias"].ToString()))
+					if (!parameters.TryGetValue("macroAlias", out var macroAlias) || string.IsNullOrEmpty(macroAlias?.ToString()))
 					{
 						macroStringReport.ErrorMessage = "Macro alias parameter is missing.";
 						_hubContext.Client?.AddReport(macroStringReport);
 						continue;
 					}
 
-					var macro = _macroService.GetByAlias(parameters["macroAlias"]?.ToString() ?? "");
+					var macro = _macroService.GetByAlias(macroAlias.ToString()!);
 					if (macro == null)
 					{
-						macroStringReport.ErrorMessage = $"Macro with alias '{parameters["macroAlias"]}' not found.";
+						macroStringReport.ErrorMessage = $"Macro with alias '{macroAlias}' not found.";
 						_hubContext.Client?.AddReport(macroStringReport);
 						continue;
 					}
@@ -470,8 +474,14 @@ namespace AutoBlockList.Services
 					continue;
 				}
 
-				var udiType = Umbraco.Cms.Core.Models.ObjectTypes.GetUmbracoObjectType(entity.NodeObjectType).GetUdiType();
-				udis.Add(Udi.Create(udiType, entity.Key).ToString());
+				var objectType = Umbraco.Cms.Core.Models.ObjectTypes.GetUmbracoObjectType(entity.NodeObjectType);
+				if (objectType is not (UmbracoObjectTypes.Document or UmbracoObjectTypes.Media or UmbracoObjectTypes.Member))
+				{
+					ReportWarning($"Parameter '{parameterAlias}' of macro '{macroAlias}': '{item}' is a {objectType}, not a document, media item or member - item removed");
+					continue;
+				}
+
+				udis.Add(Udi.Create(objectType.GetUdiType(), entity.Key).ToString());
 			}
 
 			return string.Join(",", udis);
@@ -515,7 +525,7 @@ namespace AutoBlockList.Services
 			{
 				Udi = contentUdi,
 				ContentTypeKey = contentType.Key,
-				RawPropertyValues = ConvertMacroParameterValues(parameters.Where(x => x.Key != "macroAlias").ToDictionary(), contentType)
+				RawPropertyValues = ConvertMacroParameterValues(parameters.Where(x => !x.Key.Equals("macroAlias", StringComparison.OrdinalIgnoreCase)).ToDictionary(), contentType)
 			});
 
 			var layoutItem = new RichTextBlockLayoutItem()
