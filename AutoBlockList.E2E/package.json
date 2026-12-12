@@ -1,0 +1,16 @@
+{
+  "name": "autoblocklist.e2e",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@umbraco/json-models-builders": "^1.0.8",
+    "@umbraco/playwright-testhelpers": "^1.0.28",
+    "dotenv": "^18.0.10",
+    "tslib": "^2.9.1"
+  },
+  "private": true
+}
