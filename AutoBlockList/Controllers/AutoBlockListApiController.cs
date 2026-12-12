@@ -268,6 +268,10 @@ namespace AutoBlockList.Controllers
 							else
 							{
 								var stringValue = content.GetValue<string>(blockPropertyType.Alias);
+
+								if (string.IsNullOrWhiteSpace(stringValue))
+									continue;
+
 								var processedBlockValue = _autoBlockListMacroService.ProcessBlockValues(stringValue, contentTypeKeys);
 
 								if (processedBlockValue != stringValue)
