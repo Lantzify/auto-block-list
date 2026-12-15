@@ -70,7 +70,7 @@ test.describe('Converting nested content', () => {
 
 			await page.goto('/umbraco#/settings/autoBlockList/overview');
 			await page.locator('.umb-table-row', { hasText: pageName }).click();
-			await page.getByRole('button', { name: 'Convert' }).click();
+			await page.getByRole('button', { name: 'Convert', exact: true }).click();
 			const converted = page.waitForResponse((response) => response.url().includes('/AutoBlockListApi/ConvertNC'));
 			await page.getByRole('button', { name: 'Confirm' }).click();
 			await converted;
