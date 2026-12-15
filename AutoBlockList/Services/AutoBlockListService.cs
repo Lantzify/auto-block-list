@@ -31,6 +31,7 @@ namespace AutoBlockList.Services
         private readonly PropertyEditorCollection _propertyEditorCollection;
         private readonly IOptions<AutoBlockListSettings> _autoBlockListSettings;
         private readonly IConfigurationEditorJsonSerializer _configurationEditorJsonSerializer;
+        private readonly ILocalizationService _localizationService;
 
         public AutoBlockListService(ILogger<AutoBlockListService> logger,
 			IContentService contentService,
@@ -41,7 +42,8 @@ namespace AutoBlockList.Services
             IDataValueEditorFactory dataValueEditorFactory,
             PropertyEditorCollection propertyEditorCollection,
             IOptions<AutoBlockListSettings> autoBlockListSettings,
-            IConfigurationEditorJsonSerializer configurationEditorJsonSerializer)
+            IConfigurationEditorJsonSerializer configurationEditorJsonSerializer,
+            ILocalizationService localizationService)
         {
             _logger = logger;
             _contentService = contentService;
@@ -53,6 +55,7 @@ namespace AutoBlockList.Services
             _propertyEditorCollection = propertyEditorCollection;
 			_autoBlockListSettings = autoBlockListSettings;
             _configurationEditorJsonSerializer = configurationEditorJsonSerializer;
+            _localizationService = localizationService;
         }
 
         public string GetNameFormatting() => _autoBlockListSettings.Value.NameFormatting;
@@ -359,7 +362,7 @@ namespace AutoBlockList.Services
 					return pageReport;
 				}
 
-				var save = _contentService.SaveConverted(node, GetSaveAndPublishSetting());
+				var save = _contentService.SaveConverted(_localizationService, node, GetSaveAndPublishSetting());
 				pageReport.ErrorMessage = PageSaveHelper.SaveMessage(save);
 				if (!save.Saved)
 					return pageReport;

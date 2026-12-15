@@ -153,11 +153,13 @@ function blockList(blocks: { contentTypeKey: string; values?: object }[], layout
 type Values = Record<string, unknown>;
 
 // Saves (or publishes) a page, at the root unless a parent is given. Invariant pages take values; culture variant pages take values per culture.
-async function savePage(umbracoApi: ApiHelpers, type: TextPageType, name: string, values: Values = {}, options: { publish?: boolean; cultures?: Record<string, Values>; existing?: Content; parentId?: number } = {}): Promise<Content> {
+// publish: true publishes every culture; a list of cultures publishes only those and saves the rest.
+async function savePage(umbracoApi: ApiHelpers, type: TextPageType, name: string, values: Values = {}, options: { publish?: boolean | string[]; cultures?: Record<string, Values>; existing?: Content; parentId?: number } = {}): Promise<Content> {
 	const toProperties = (v: Values) => Object.entries(v).map(([alias, value]) => ({ id: 0, alias, value }));
+	const publishes = (culture: string) => Array.isArray(options.publish) ? options.publish.includes(culture) : options.publish ?? false;
 	const variants = options.cultures
-		? Object.entries(options.cultures).map(([culture, v]) => ({ name, culture, segment: null, save: true, publish: options.publish ?? false, properties: toProperties(v) }))
-		: [{ name, culture: null, segment: null, save: true, publish: options.publish ?? false, properties: toProperties(values) }];
+		? Object.entries(options.cultures).map(([culture, v]) => ({ name, culture, segment: null, save: true, publish: publishes(culture), properties: toProperties(v) }))
+		: [{ name, culture: null, segment: null, save: true, publish: options.publish === true, properties: toProperties(values) }];
 	const action = options.existing ? (options.publish ? 'publish' : 'save') : (options.publish ? 'publishNew' : 'saveNew');
 	const saved = await umbracoApi.content.save({
 		id: options.existing?.id ?? 0, parentId: options.parentId ?? -1, contentTypeAlias: type.alias, action, expireDate: null, releaseDate: null, templateAlias: null, variants,
@@ -239,6 +241,7 @@ function blocks(value: unknown): any[] {
 }
 
 const updateDate = (display: any) => display.variants[0].updateDate;
+const stateOf = (display: any, culture: string) => display.variants.find((v: any) => v.language?.culture === culture).state;
 
 async function ncList(umbracoApi: ApiHelpers, page = 1) {
 	return JsonHelper.getBody(await umbracoApi.get(`${umbracoApi.baseUrl}${autoBlockListApi}/GetAllContentWithNC?page=${page}`));
@@ -269,8 +272,9 @@ const indexOf = (run: Run, target: string) => run.messages.findIndex((message) =
 // ---- Act: convert through the real routes ----
 
 // Posts to a convert route and follows the run over the package's SignalR hub, as the converting overlay does,
-// so a spec can read every hub message without the dashboard. Resolves once the server sends Done or the request fails.
-async function convert(page: Page, umbracoApi: ApiHelpers, route: string, contents?: Content[]): Promise<Run> {
+// so a spec can read every hub message without the dashboard. Resolves once the server sends Done, or at once on a 4xx,
+// which the server answers before any run starts. A null page is posted as null.
+async function convert(page: Page, umbracoApi: ApiHelpers, route: string, contents?: (Content | null)[]): Promise<Run> {
 	const xsrf = await umbracoApi.getCsrfToken();
 	await page.goto('/umbraco', { waitUntil: 'domcontentloaded' });
 	await page.addScriptTag({ url: '/umbraco/lib/signalr/signalr.min.js' });
@@ -290,12 +294,12 @@ async function convert(page: Page, umbracoApi: ApiHelpers, route: string, conten
 			headers: { 'Content-Type': 'application/json', 'X-UMB-XSRF-TOKEN': xsrf },
 			body: JSON.stringify({ contents, connectionId: connection.connectionId }),
 		});
-		if (response.ok)
+		if (response.status < 400 || response.status >= 500)
 			await done;
 		await connection.stop();
 		const reports = messages.filter((m) => m.target === 'AddReport').map((m) => m.args[0]);
 		return { status: response.status, reports, messages };
-	}, { url: `${autoBlockListApi}/${route}`, contents: contents?.map(({ id, name, contentTypeKey }) => ({ id, name, contentTypeKey })), xsrf }) as Promise<Run>;
+	}, { url: `${autoBlockListApi}/${route}`, contents: contents?.map((content) => content && { id: content.id, name: content.name, contentTypeKey: content.contentTypeKey }), xsrf }) as Promise<Run>;
 }
 
 // ---- The dashboard ----
@@ -1090,6 +1094,58 @@ test.describe('Feature: convert every page that needs it', () => {
 
 			test('sends a total of 0', async () => {
 				expect(callsTo(run, 'SetTotal').map((call) => call.args[0])).toEqual([0]);
+			});
+		});
+
+		test.describe('Scenario: an unpublished culture stays unpublished', () => {
+			let display: any;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi), { cultures: true });
+				const home = await savePage(umbracoApi, type, 'Home', {}, {
+					publish: ['en-US'],
+					cultures: { 'en-US': { features: [feature('One')] }, 'sv-SE': { features: [feature('Ett')] } },
+				});
+				await convert(page, umbracoApi, 'ConvertAllNC');
+				display = await getPage(umbracoApi, home);
+			});
+
+			test('leaves sv-SE a draft', async () => {
+				expect(stateOf(display, 'sv-SE')).toBe('Draft');
+			});
+
+			test('publishes en-US', async () => {
+				expect(stateOf(display, 'en-US')).toBe('Published');
+			});
+
+			// en-US was published before the run too, so this shows the run did convert it.
+			test('copies the en-US item', async () => {
+				expect(blocks(valueOf(display, 'featuresBL', 'en-US'))).toHaveLength(1);
+			});
+		});
+
+		// Publishing without a mandatory language would unpublish the whole page, so the conversion is only saved.
+		test.describe('Scenario: a mandatory language isn\'t published', () => {
+			let run: Run;
+			let display: any;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi), { cultures: true });
+				const home = await savePage(umbracoApi, type, 'Home', {}, {
+					publish: ['en-US'],
+					cultures: { 'en-US': { features: [feature('One')] }, 'sv-SE': { features: [feature('Ett')] } },
+				});
+				// sv-SE is made mandatory after Home went live, which Umbraco allows.
+				const id = await umbracoApi.languages.getLanguageId('sv-SE');
+				await umbracoApi.post(`${umbracoApi.baseUrl}${umbracoApiPath}/Language/SaveLanguage`, { id, culture: 'sv-SE', isMandatory: true, fallbackLanguageId: 1 });
+				run = await convert(page, umbracoApi, 'ConvertAllNC');
+				display = await getPage(umbracoApi, home);
+			});
+
+			test('keeps en-US published, with the conversion in its draft', async () => {
+				expect(stateOf(display, 'en-US')).toBe('PublishedPendingChanges');
+			});
+
+			test('converts the page and says why it isn\'t published', async () => {
+				expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.converted, errorMessage: "Saved, but not published: a mandatory language isn't published." });
 			});
 		});
 	});
@@ -2307,10 +2363,10 @@ test.describe('Feature: every run ends', () => {
 		});
 	});
 
-	test.describe('Scenario: error response ends the run', () => {
+	test.describe('Scenario: refused request ends the run', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			await threePages(umbracoApi);
-			await failConvertRequest(page, 500);
+			await failConvertRequest(page, 400);
 			await convertAllInDashboard(page);
 		});
 
@@ -2319,10 +2375,10 @@ test.describe('Feature: every run ends', () => {
 		});
 	});
 
-	test.describe('Scenario: error response says why', () => {
+	test.describe('Scenario: refused request says why', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			await threePages(umbracoApi);
-			await failConvertRequest(page, 500);
+			await failConvertRequest(page, 400);
 			await convertAllInDashboard(page);
 		});
 
@@ -2334,7 +2390,7 @@ test.describe('Feature: every run ends', () => {
 	test.describe('Scenario: stopped notification', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			await threePages(umbracoApi);
-			await failConvertRequest(page, 500);
+			await failConvertRequest(page, 400);
 			await convertAllInDashboard(page);
 			await waitForReport(page);
 		});
@@ -2421,6 +2477,41 @@ test.describe('Feature: every run ends', () => {
 
 		test('offers Close', async ({ page }) => {
 			await expect(page.locator('.umb-overlay').getByRole('button', { name: 'Close' })).toBeVisible();
+		});
+	});
+
+	// Azure App Service, which Umbraco Cloud runs on, cuts off a request after 230 seconds and answers 500.
+	test.describe('Scenario: host cuts off the request', () => {
+		let tasks: string[];
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			await threePages(umbracoApi);
+			await dropConvertRequest(page, 500);
+			await convertAllInDashboard(page);
+			tasks = await reportTasks(page);
+		});
+
+		test('shows the report without the stopped line', async () => {
+			expect(tasks).not.toContain(stoppedLine);
+		});
+	});
+
+	// Only Done ends a run, so the server sends it even when the run fails outside a page.
+	// A null page throws in the convert route itself, before the runner starts.
+	test.describe('Scenario: the server fails outside a page', () => {
+		let run: Run;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			run = await convert(page, umbracoApi, 'ConvertNC', [null]);
+		});
+
+		test('sends the stopped line, then Done', async () => {
+			expect(run.messages).toEqual([
+				{ target: 'AddReport', args: [{ task: stoppedLine, status: Status.failed, errorMessage: `Pages not listed here weren't converted. ${checkLogs}`, isItem: false }] },
+				{ target: 'Done', args: [] },
+			]);
+		});
+
+		test('answers 500', async () => {
+			expect(run.status).toBe(500);
 		});
 	});
 });

@@ -46,12 +46,12 @@ angular.module("umbraco").controller("autoBlockList.converting.controller", func
                     ConnectionId: connection.connectionId
                 }
             }).then(null, function (err) {
-                // 502, 504 or no response: a proxy dropped the request while the run goes on, so keep following it over SignalR.
+                // Only Done ends a run: a host can cut off a long request with a 5xx or no answer while the run goes on,
+                // and the server sends Done even when the run fails. A 4xx means the server refused it, so no run started.
                 var status = err && err.status;
-                if (!status || status <= 0 || status === 502 || status === 504) {
-                    return;
+                if (status >= 400 && status < 500) {
+                    stop("The server returned an error.");
                 }
-                stop("The server returned an error.");
             });
         }, function () {
             if (ended) {

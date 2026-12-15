@@ -224,7 +224,9 @@ namespace AutoBlockList.Controllers
 			}
 
 			client?.CurrentTask("Saving node: " + content.Name);
-			var save = _contentService.SaveConverted(content, _autoBlockListService.GetSaveAndPublishSetting());
+			// From the request, not the public constructor, which would change for this one call.
+			var localizationService = HttpContext.RequestServices.GetRequiredService<ILocalizationService>();
+			var save = _contentService.SaveConverted(localizationService, content, _autoBlockListService.GetSaveAndPublishSetting());
 			pageLine.ErrorMessage = PageSaveHelper.SaveMessage(save);
 			if (!save.Saved)
 				return pageLine;
@@ -338,13 +340,15 @@ namespace AutoBlockList.Controllers
 
 		// The one run behind every convert route: answers 200 once the run is done, even when pages failed,
 		// and 500 only when something outside a page broke. The pages are picked inside the try so a failed read is a 500 too.
+		// Only Done ends the run in the overlay, since a host can cut off a long request, so a 500 sends a failed line and Done first.
 		private IActionResult RunConvert(string? connectionId,
 			Func<IEnumerable<AutoBlockListContent>?> getContents,
 			Func<ConvertPage, Guid, ConvertRunContext, ConvertReport> convertPage)
 		{
+			IAutoBlockListHubClient? client = null;
 			try
 			{
-				var client = _autoBlockListHubClientFactory.CreateClient(connectionId);
+				client = _autoBlockListHubClientFactory.CreateClient(connectionId);
 				_autoBlockListContext.SetClient(client);
 
 				var distinctContents = (getContents() ?? Enumerable.Empty<AutoBlockListContent>()).GroupBy(x => x.Id).Select(x => x.First()).ToList();
@@ -357,6 +361,22 @@ namespace AutoBlockList.Controllers
 			catch (Exception ex)
 			{
 				_logger.LogError(ex, "Failed to convert");
+
+				try
+				{
+					client?.AddReport(new ConvertReport
+					{
+						Task = "The conversion stopped before it finished",
+						Status = AutoBlockListConstants.Status.Failed,
+						ErrorMessage = $"Pages not listed here weren't converted. {AutoBlockListConstants.CheckLogs}"
+					});
+					client?.Done();
+				}
+				catch (Exception sendEx)
+				{
+					_logger.LogError(sendEx, "Failed to send the stopped line and Done to the client");
+				}
+
 				return Problem(ex.Message, statusCode: StatusCodes.Status500InternalServerError);
 			}
 			finally
