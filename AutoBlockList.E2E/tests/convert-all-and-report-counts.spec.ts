@@ -1557,7 +1557,7 @@ test.describe('Feature: counts and Convert all on the dashboard', () => {
 		});
 
 		test('starts the description with the count', async ({ page }) => {
-			await expect(description(macrosBox(page))).toHaveText(/^5 of 8 pages still need converting\./);
+			await expect(description(macrosBox(page))).toHaveText(/^5 of 8 pages still have macros\./);
 		});
 	});
 
