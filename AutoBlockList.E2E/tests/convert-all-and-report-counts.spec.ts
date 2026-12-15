@@ -18,10 +18,11 @@ const documentTypeLine = `Adding data type '${featuresBLName}' to document type 
 const elementTypeLine = "Adding data type '[Block list] - E2E Links' to document type 'E2E Feature'";
 const stoppedLine = 'The conversion stopped before it finished';
 const checkLogs = 'Check logs for further details';
+const macroFailed = "A macro wasn't converted. See its line in the report.";
 const loadFailed = 'Failed to load. Try again or check logs for further information.';
 
 const documentTypeNames = ['E2E Text Page', 'E2E Feature List', 'E2E Clash', 'E2E Macro Page', 'E2E Feature', 'E2E FAQ', 'E2E Link', 'E2E Old Feature', 'E2E Rich Block', 'E2E Quote'];
-const dataTypeNames = ['E2E Features', 'E2E Throw Features', 'E2E Cancel Features', '[Block list] - E2E Cancel Features', 'E2E Vanish Features', '[Block list] - E2E Vanish Features', featuresBLName, 'E2E FAQs', '[Block list] - E2E FAQs', 'E2E Links', '[Block list] - E2E Links', 'E2E Rich Blocks', 'E2E Rich Grid'];
+const dataTypeNames = ['E2E Features', 'E2E Throw Features', 'E2E Cancel Features', '[Block list] - E2E Cancel Features', 'E2E Vanish Features', '[Block list] - E2E Vanish Features', featuresBLName, 'E2E FAQs', '[Block list] - E2E FAQs', 'E2E Links', '[Block list] - E2E Links', 'E2E Rich Blocks', 'E2E Rich Grid', 'E2E Cancel Rich Text'];
 const macroName = 'E2E Quote';
 
 type Report = { task: string; status: number; errorMessage?: string; isItem?: boolean };
@@ -193,11 +194,11 @@ async function createMacro(umbracoApi: ApiHelpers): Promise<string> {
 
 const macroMarkup = (alias: string) => `<p><?UMBRACO_MACRO macroAlias="${alias}" /></p>`;
 
-// Document type "E2E Macro Page" with a rich text "body" and, on request, a Block List "blocks" and a Block Grid "grid",
-// each allowing "E2E Rich Block", an element type with a rich text "text".
-async function saveMacroPage(umbracoApi: ApiHelpers, options: { blocks?: boolean; cultures?: boolean } = {}) {
+// Document type "E2E Macro Page" with a rich text "body" (on the given rich text data type, or the default one) and,
+// on request, a Block List "blocks" and a Block Grid "grid", each allowing "E2E Rich Block", an element type with a rich text "text".
+async function saveMacroPage(umbracoApi: ApiHelpers, options: { blocks?: boolean; cultures?: boolean; richText?: number } = {}) {
 	const variant = options.cultures ?? false;
-	const properties: object[] = [property('body', 'Body', -87, 0, variant)];
+	const properties: object[] = [property('body', 'Body', options.richText ?? -87, 0, variant)];
 	let richBlockKey = '';
 	if (options.blocks) {
 		richBlockKey = (await saveDocumentType(umbracoApi, 'E2E Rich Block', 'e2eRichBlock', [property('text', 'Text', -87)], { isElement: true })).key;
@@ -1020,6 +1021,49 @@ test.describe('Feature: convert every page that needs it', () => {
 		});
 	});
 
+	test.describe('Scenario: item edited after converting', () => {
+		let run: Run;
+		let copied: any[];
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const features = await createFeatures(umbracoApi, { links: true });
+			const type = await saveTextPage(umbracoApi, features, { withBlockList: true });
+			// Saving an item in the backoffice stores every property of its element type, so it then holds linksBL beside links.
+			// Here linksBL is stale: two blocks, while links holds one item.
+			const stale = blockList([{ contentTypeKey: features.linkKey!, values: { url: 'a' } }, { contentTypeKey: features.linkKey!, values: { url: 'b' } }]);
+			const home = await savePage(umbracoApi, type, 'Home', { features: [feature('One', { links: [link('a')], linksBL: stale })] });
+			run = await convert(page, umbracoApi, 'ConvertAllNC');
+			copied = blocks(blocks(valueOf(await getPage(umbracoApi, home), 'featuresBL'))[0]?.linksBL);
+		});
+
+		test('converts the page', async () => {
+			expect(lineFor(run, pageLine('Home'))?.status).toBe(Status.converted);
+		});
+
+		test('copies links over the stale linksBL', async () => {
+			expect(copied).toHaveLength(1);
+		});
+	});
+
+	test.describe('Scenario: item emptied after converting', () => {
+		let converted: any[];
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const features = await createFeatures(umbracoApi, { links: true });
+			const type = await saveTextPage(umbracoApi, features, { withBlockList: true });
+			const stale = blockList([{ contentTypeKey: features.linkKey!, values: { url: 'a' } }]);
+			const home = await savePage(umbracoApi, type, 'Home', { features: [feature('One', { links: [], linksBL: stale })] });
+			await convert(page, umbracoApi, 'ConvertAllNC');
+			converted = blocks(valueOf(await getPage(umbracoApi, home), 'featuresBL'));
+		});
+
+		test('copies the item', async () => {
+			expect(converted).toHaveLength(1);
+		});
+
+		test('leaves out the stale linksBL', async () => {
+			expect(blocks(converted[0]?.linksBL)).toHaveLength(0);
+		});
+	});
+
 	test.describe('Sad path', () => {
 		test.describe('Scenario: nothing to convert', () => {
 			let run: Run;
@@ -1280,6 +1324,24 @@ test.describe('Feature: a failed page doesn\'t stop the run', () => {
 		return saveTextPage(umbracoApi, await createFeatures(umbracoApi));
 	}
 
+	// Saves "Home" with an item whose "links" is text, then makes "links" Nested Content, as changing a property's
+	// data type does: the saved text stays, and copying the item fails on it. With faqs, Home also has an FAQ that copies.
+	async function homeWithUnreadableItem(umbracoApi: ApiHelpers, options: { faqs?: boolean } = {}) {
+		const title = property('title', 'Title', -88);
+		const features: Features = {
+			featureKey: (await saveDocumentType(umbracoApi, 'E2E Feature', 'e2eFeature', [title, property('links', 'Links', -88, 1)], { isElement: true })).key,
+			id: await saveNestedContent(umbracoApi, 'E2E Features', ['e2eFeature']),
+		};
+		if (options.faqs)
+			features.faqKey = (await saveDocumentType(umbracoApi, 'E2E FAQ', 'e2eFaq', [property('question', 'Question', -88)], { isElement: true })).key;
+		const type = await saveTextPage(umbracoApi, features, options.faqs ? { faqs: await saveNestedContent(umbracoApi, 'E2E FAQs', ['e2eFaq']) } : {});
+		const home = await savePage(umbracoApi, type, 'Home', { features: [feature('One', { links: 'not a list' })], ...(options.faqs ? { faqs: [faq('Why?')] } : {}) });
+		await umbracoApi.documentTypes.ensureNameNotExists('E2E Feature');
+		await saveDocumentType(umbracoApi, 'E2E Link', 'e2eLink', [property('url', 'Url', -88)], { isElement: true });
+		await saveDocumentType(umbracoApi, 'E2E Feature', 'e2eFeature', [title, property('links', 'Links', await saveNestedContent(umbracoApi, 'E2E Links', ['e2eLink']), 1)], { isElement: true });
+		return home;
+	}
+
 	async function failingPages(umbracoApi: ApiHelpers) {
 		const type = await saveFailingTextPage(umbracoApi, await createFeatures(umbracoApi));
 		return savePages(umbracoApi, type, ['Home', 'Products'], { features: [feature('One')] });
@@ -1330,6 +1392,30 @@ test.describe('Feature: a failed page doesn\'t stop the run', () => {
 
 		test('fails the page', async () => {
 			expect(outcome(lineFor(run, pageLine('E2E Throw')))).toEqual({ status: Status.failed, errorMessage: checkLogs });
+		});
+	});
+
+	test.describe('Scenario: a Nested Content property fails', () => {
+		let run: Run;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			run = await convert(page, umbracoApi, 'ConvertNC', [await homeWithUnreadableItem(umbracoApi)]);
+		});
+
+		test('fails the page and names the property', async () => {
+			expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.failed, errorMessage: `Property 'Features' wasn't converted. ${checkLogs}` });
+		});
+	});
+
+	test.describe('Scenario: not saved when a property fails', () => {
+		let copied: any[];
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const home = await homeWithUnreadableItem(umbracoApi, { faqs: true });
+			await convert(page, umbracoApi, 'ConvertNC', [home]);
+			copied = blocks(valueOf(await getPage(umbracoApi, home), 'faqsBL'));
+		});
+
+		test('leaves faqsBL empty', async () => {
+			expect(copied).toHaveLength(0);
 		});
 	});
 
@@ -1511,6 +1597,64 @@ test.describe('Feature: a failed page doesn\'t stop the run', () => {
 
 		test('fails the page', async () => {
 			expect(outcome(lineFor(run, pageLine('E2E Cancel')))).toEqual({ status: Status.failed, errorMessage: 'A save handler on the site cancelled the save.' });
+		});
+	});
+
+	test.describe('Scenario: macro deleted', () => {
+		let run: Run;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const { type } = await saveMacroPage(umbracoApi);
+			run = await convert(page, umbracoApi, 'ConvertMacro', [await savePage(umbracoApi, type, 'Home', { body: macroMarkup('e2eGone') })]);
+		});
+
+		test('fails the page', async () => {
+			expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.failed, errorMessage: macroFailed });
+		});
+	});
+
+	test.describe('Scenario: macro holder with no alias', () => {
+		let run: Run;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const { type } = await saveMacroPage(umbracoApi);
+			run = await convert(page, umbracoApi, 'ConvertMacro', [await savePage(umbracoApi, type, 'Home', { body: '<div class="umb-macro-holder mceNonEditable"><!-- left over --></div>' })]);
+		});
+
+		test('fails the page', async () => {
+			expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.failed, errorMessage: macroFailed });
+		});
+	});
+
+	test.describe('Scenario: rich text data type save cancelled', () => {
+		let run: Run;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const alias = await createMacro(umbracoApi);
+			const richText = await umbracoApi.dataTypes.save({ action: 'saveNew', id: 0, parentId: -1, name: 'E2E Cancel Rich Text', selectedEditor: 'Umbraco.TinyMCE', preValues: [] });
+			const { type } = await saveMacroPage(umbracoApi, { richText: richText.id });
+			run = await convert(page, umbracoApi, 'ConvertMacro', [await savePage(umbracoApi, type, 'Home', { body: macroMarkup(alias) })]);
+		});
+
+		test('fails the page', async () => {
+			expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.failed, errorMessage: macroFailed });
+		});
+	});
+
+	test.describe('Scenario: not saved when a macro fails', () => {
+		let alias: string;
+		let body: string;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			alias = await createMacro(umbracoApi);
+			const { type } = await saveMacroPage(umbracoApi);
+			const home = await savePage(umbracoApi, type, 'Home', { body: macroMarkup(alias) + macroMarkup('e2eGone') });
+			await convert(page, umbracoApi, 'ConvertMacro', [home]);
+			body = JSON.stringify(valueOf(await getPage(umbracoApi, home), 'body'));
+		});
+
+		test('keeps the macro that converted', async () => {
+			expect(body).toContain(alias);
+		});
+
+		test('adds no block to the body', async () => {
+			expect(body).not.toContain('umb-rte-block');
 		});
 	});
 
@@ -1754,6 +1898,18 @@ test.describe('Feature: counts and Convert all on the dashboard', () => {
 
 			test('shows the load error', async ({ page }) => {
 				await expect(notifications(page)).toContainText(loadFailed);
+			});
+		});
+
+		test.describe('Scenario: one list fails to load', () => {
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				await seedTextPages(page, umbracoApi, 2, 2);
+				await page.route(/GetAllContentWithTinyMce\?page=1/, (route) => route.fulfill({ status: 500, body: '{}' }));
+				await openDashboard(page);
+			});
+
+			test('still lists the other box\'s pages', async ({ page }) => {
+				await expect(rows(contentBox(page))).toHaveCount(2);
 			});
 		});
 	});
