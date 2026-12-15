@@ -61,10 +61,23 @@ namespace AutoBlockList.Hubs
             Send("SetSubTitle", item);
         }
 
+        public void SetTotal<TObject>(TObject item)
+        {
+            Send("SetTotal", item);
+        }
+
 
         public void Done<TObject>(TObject item)
 		{
             Send("Done", item);
 		}
+
+        public void Done()
+        {
+            if (_hubContext == null || string.IsNullOrEmpty(_connectionId))
+                return;
+
+            _hubContext.Clients.Client(_connectionId).SendAsync("Done").Wait();
+        }
 	}
 }

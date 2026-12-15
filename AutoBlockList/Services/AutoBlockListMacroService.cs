@@ -228,6 +228,9 @@ namespace AutoBlockList.Services
 				.OfType<JObject>()
 				.Where(x => Guid.TryParse(x["contentTypeKey"]?.Value<string>(), out var key) && contentTypeKeys.Contains(key));
 
+			// Only a converted macro counts as a change; re-serialising alone would change the formatting of an untouched value.
+			var changed = false;
+
 			foreach (var contentBlock in contentBlocksWithRte)
 			{
 				var contentTypeKey = Guid.Parse(contentBlock["contentTypeKey"].Value<string>());
@@ -256,7 +259,10 @@ namespace AutoBlockList.Services
 					{
 						var nestedValue = ProcessBlockValues(rawValue, contentTypeKeys, culture);
 						if (!string.IsNullOrEmpty(nestedValue) && nestedValue != rawValue)
+						{
 							contentBlock[property.Name] = nestedValue;
+							changed = true;
+						}
 					}
 					else if (tinyMceProperty.PropertyEditorAlias == PropertyEditors.Aliases.TinyMce)
 					{
@@ -266,11 +272,12 @@ namespace AutoBlockList.Services
 							continue;
 
 						contentBlock[property.Name] = updatedValue;
+						changed = true;
 					}
 				}
 			}
 
-			return root.ToString(Formatting.None);
+			return changed ? root.ToString(Formatting.None) : stringValue;
 		}
 
 		public bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string culture = null)
@@ -524,6 +531,14 @@ namespace AutoBlockList.Services
 				configValues["blocks"] = blocks;
 				dataType.Configuration = configEditor.FromConfigurationEditor(configValues, currentConfig);
 				_dataTypeService.Save(dataType);
+
+				// Save returns nothing and a notification handler can cancel it, so check the block is on the data type.
+				var saved = _dataTypeService.GetDataType(dataType.Key)?.Configuration as RichTextConfiguration;
+				if (saved?.Blocks?.Any(b => b.ContentElementTypeKey == contentType.Key) != true)
+				{
+					_logger.LogWarning("Saving the rich text data type '{Name}' did nothing, a DataTypeSavingNotification handler probably cancelled it.", dataType.Name);
+					throw new InvalidOperationException(AutoBlockListConstants.CheckLogs);
+				}
 			}
 
 			var contentUdi = new GuidUdi("element", Guid.NewGuid());

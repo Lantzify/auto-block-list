@@ -5,14 +5,22 @@ using Umbraco.Cms.Core.Notifications;
 
 namespace AutoBlockList.Notifications
 {
-    public class ContentClearCacheHandler : INotificationHandler<ContentSavedNotification>,
-											INotificationHandler<ContentDeletedNotification>
+    public class ContentClearCacheHandler : INotificationHandler<ContentTreeChangeNotification>,
+														INotificationHandler<ContentSavedNotification>,
+														INotificationHandler<ContentDeletedNotification>
     {
         private readonly IAppPolicyCache _runtimeCache;
         public ContentClearCacheHandler(AppCaches appCaches)
         {
             _runtimeCache = appCaches.RuntimeCache;
         }
+
+		// Save, publish, move, trash and delete all end up here.
+		public void Handle(ContentTreeChangeNotification notification)
+		{
+			_runtimeCache.Clear(AutoBlockListConstants.NCStatusCacheKey);
+			_runtimeCache.Clear(AutoBlockListConstants.MacroStatusCacheKey);
+		}
 
 		public void Handle(ContentSavedNotification notification)
 		{

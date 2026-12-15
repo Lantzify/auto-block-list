@@ -4,4 +4,5 @@
     <li>Add the block list properties to the document type.</li>
     <li>Add content to new block list proprties.</li>
 </ul>
+<p ng-if="model.needConverting > 0">This converts the <strong>{{model.needConverting}} {{model.needConverting === 1 ? 'page' : 'pages'}}</strong> that still {{model.needConverting === 1 ? 'needs' : 'need'}} converting, one at a time. Pages already converted are left as they are.</p>
 Are you sure you want to continue? This action cannot be undone.

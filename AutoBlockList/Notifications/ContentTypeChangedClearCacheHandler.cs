@@ -16,6 +16,9 @@ namespace AutoBlockList.Notifications
 
         public void Handle(ContentTypeChangedNotification notification)
         {
+            _runtimeCache.Clear(AutoBlockListConstants.NCStatusCacheKey);
+            _runtimeCache.Clear(AutoBlockListConstants.MacroStatusCacheKey);
+
 			if (notification.Changes.Any(x => x.Item.PropertyTypes.Any(p => p.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent || p.PropertyEditorAlias == PropertyEditors.Aliases.BlockList || p.PropertyEditorAlias == PropertyEditors.Aliases.BlockGrid)))
 				_runtimeCache.Clear(AutoBlockListConstants.CacheKey);
 

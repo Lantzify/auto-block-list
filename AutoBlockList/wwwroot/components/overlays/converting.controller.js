@@ -10,16 +10,32 @@ angular.module("umbraco").controller("autoBlockList.converting.controller", func
     vm.task = "";
     vm.currentTask = "";
     vm.item = "";
+    vm.counts = null;
+    vm.lines = [];
+    var total = null;
+    var done = 0;
 
     if ($scope.model.content != undefined) {
         setTitle($scope.model.content[0].name);
-        setSubTitle(0);
     }
 
     var signalRScript = Umbraco.Sys.ServerVariables.umbracoSettings.umbracoPath + "/lib/signalr/signalr.min.js";
 
+    // A run ends once: with Done, or when it stops without it. Whichever comes first wins.
+    var ended = false;
+    var connection = null;
+
     assetsService.loadJs(signalRScript).then(function () {
-        var connection = new signalR.HubConnectionBuilder().withUrl("/umbraco/AutoBlockList/SyncHub").withAutomaticReconnect().build();
+        if (ended) { return; }
+
+        // No withAutomaticReconnect: a dropped connection gets a new id the server doesn't know, so a run can't continue over it.
+        connection = new signalR.HubConnectionBuilder().withUrl("/umbraco/AutoBlockList/SyncHub").build();
+
+        connection.onclose(function () {
+            $scope.$evalAsync(function () {
+                stop("The connection to the server was lost.");
+            });
+        });
 
         connection.start().then(function () {
             $http({
@@ -29,16 +45,31 @@ angular.module("umbraco").controller("autoBlockList.converting.controller", func
                     Contents: $scope.model.content,
                     ConnectionId: connection.connectionId
                 }
-            }, function (err) {
-                if (err.data && (err.data.message || err.data.Detail)) {
-                    notificationsService.error("Auto block list", err.data.message ?? err.data.Detail);
-                } else {
-                    notificationsService.error("Auto block list", "Failed to convert everything. Try again or check logs for further information.")
+            }).then(null, function (err) {
+                // 502, 504 or no response: a proxy dropped the request while the run goes on, so keep following it over SignalR.
+                var status = err && err.status;
+                if (!status || status <= 0 || status === 502 || status === 504) {
+                    return;
                 }
+                stop("The server returned an error.");
+            });
+        }, function () {
+            if (ended) {
+                return;
+            }
+            ended = true;
+            $scope.$evalAsync(function () {
+                vm.connectFailed = true;
+                // Nothing runs, so there's nothing to confirm: offer Close alone.
+                $scope.model.title = "Couldn't connect";
+                $scope.model.subtitle = "";
+                $scope.model.hideSubmitButton = true;
+                document.body.classList.remove("hideClose");
             });
         });
 
         connection.on("AddReport", function (report) {
+            if (ended) { return; }
             vm.report.push(report);
             $scope.$apply();
         });
@@ -54,52 +85,135 @@ angular.module("umbraco").controller("autoBlockList.converting.controller", func
         });
 
         connection.on("UpdateItem", function (item) {
+            if (ended) { return; }
             vm.item = item;
             $scope.$apply();
         });
 
         connection.on("SetTitle", function (item) {
+            if (ended) { return; }
             setTitle(item);
             $scope.$apply();
         });
 
-        connection.on("SetSubTitle", function (item) {
-            setSubTitle(item);
+        connection.on("SetTotal", function (count) {
+            if (ended) { return; }
+            total = count;
+            setSubTitle(done);
             $scope.$apply();
         });
 
-        connection.on("Done", function (item) {
-             setSubTitle(item);
-           
-            if ($scope.model.content !== undefined && item === $scope.model.content.length) {
-                vm.showReport = true;
-                $scope.model.disableSubmitButton = false;
-                document.body.classList.add("hideClose");
-                notificationsService.success("Auto block list", "successfully converted everything.");
-            } else if (item == "failed") {
-                vm.showReport = true;
-                $scope.model.disableSubmitButton = false;
-                document.body.classList.add("hideClose");
-                notificationsService.error("Auto block list", "failed to converted everything.");
-            } else if ($scope.model.action === "RemoveAll") {
-                vm.showReport = true;
-                $scope.model.disableSubmitButton = false;
-                document.body.classList.add("hideClose");
-                notificationsService.success("Auto block list", "successfully removed all " + ($scope.model.convertType == "NC" ? "nested content" : "macros"));
+        connection.on("SetSubTitle", function (count) {
+            if (ended) { return; }
+            done = count;
+            setSubTitle(done);
+            $scope.$apply();
+        });
+
+        connection.on("Done", function () {
+            if (ended) {
+                return;
             }
-           
+            ended = true;
+            showReport(null);
+            closeConnection();
             $scope.$apply();
         });
     });
+
+    $scope.$on("$destroy", function () {
+        ended = true;
+        closeConnection();
+    });
+
+    function closeConnection() {
+        if (connection) {
+            connection.stop();
+        }
+    }
+
+    // Ends a run that didn't send Done. Does nothing if the run already ended.
+    function stop(reason) {
+        if (ended) {
+            return;
+        }
+        ended = true;
+        showReport(reason);
+        closeConnection();
+    }
+
+    function showReport(stoppedReason) {
+        vm.showReport = true;
+        $scope.model.disableSubmitButton = false;
+        document.body.classList.add("hideClose");
+
+        // Failed lines first, then skipped, then the rest in the order they came; within failed and skipped, a page's own line comes before its step lines.
+        vm.lines = vm.report.slice().sort(function (a, b) { return rank(a) - rank(b); });
+
+        var removing = $scope.model.action === "RemoveAll";
+        if (stoppedReason) {
+            vm.lines.unshift({
+                status: 2,
+                task: removing ? "The removal stopped before it finished" : "The conversion stopped before it finished",
+                errorMessage: stoppedReason + (removing ? " Items not listed here weren't removed." : " Pages not listed here weren't converted.") + " Check logs for further details"
+            });
+        }
+
+        if (removing) {
+            var removeFailed = stoppedReason || vm.report.some(function (line) { return line.status == 2; });
+            if (removeFailed) {
+                notificationsService.error("Auto block list", "Removing failed. See the report.");
+            } else {
+                notificationsService.success("Auto block list", "successfully removed all " + ($scope.model.convertType == "NC" ? "nested content" : "macros"));
+            }
+            return;
+        }
+
+        $scope.model.title = "Conversion report";
+        if (total !== null) {
+            $scope.model.subtitle = done + " of " + total + " done";
+        }
+
+        var pages = vm.report.filter(function (line) { return line.isItem; });
+        var failedPages = countByStatus(pages, 2);
+        if (pages.length > 0) {
+            vm.counts = { converted: countByStatus(pages, 0), skipped: countByStatus(pages, 1), failed: failedPages };
+        }
+
+        if (stoppedReason) {
+            notificationsService.error("Auto block list", "The conversion stopped before it finished. See the report.");
+        } else if (failedPages > 0) {
+            notificationsService.error("Auto block list", failedPages + (failedPages === 1 ? " page" : " pages") + " failed to convert. See the report.");
+        } else if (vm.report.some(function (line) { return line.status == 2; })) {
+            notificationsService.error("Auto block list", "The conversion failed. See the report.");
+        } else {
+            notificationsService.success("Auto block list", "successfully converted everything.");
+        }
+    }
+
+    // Array.prototype.sort is stable, so lines with the same rank keep their order.
+    function rank(line) {
+        if (line.status == 2) {
+            return line.isItem ? 0 : 1;
+        }
+        if (line.status == 1) {
+            return line.isItem ? 2 : 3;
+        }
+        return 4;
+    }
+
+    function countByStatus(lines, status) {
+        return lines.filter(function (line) { return line.status == status; }).length;
+    }
 
     function setTitle(item) {
         $scope.model.title = "Converting '" + item + "'";
        
     };
 
-    function setSubTitle(item) {
-        if ($scope.model.content !== undefined) {
-            $scope.model.subtitle = item + " of " + $scope.model.content.length + " converted";
+    function setSubTitle(count) {
+        if (total !== null) {
+            $scope.model.subtitle = count + " of " + total + " converted";
         }
     };
 });

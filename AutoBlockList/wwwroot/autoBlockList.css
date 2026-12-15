@@ -33,3 +33,8 @@
         width: 100%;
     }
 }
+
+#autoBlockList .umb-box-header > umb-button {
+    flex-shrink: 0;
+    margin-left: 20px;
+}

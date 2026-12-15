@@ -1,6 +1,10 @@
 ﻿﻿<div ng-controller="autoBlockList.converting.controller as vm" class="autoBlockList overlay">
 
-     <div ng-if="!vm.showReport">
+     <div ng-if="vm.connectFailed" class="text-center">
+         <p>Couldn't connect to the server to follow the conversion. Nothing was converted.</p>
+     </div>
+
+     <div ng-if="!vm.showReport && !vm.connectFailed">
 
          <div class="flex justify-between" ng-if="model.convertType == 'NC'">
              <umb-icon style=" height: 7rem; width: 7rem;" icon="icon-settings-alt" ng-class="{'o-30' : vm.task != 'dataTypes'}"></umb-icon>
@@ -27,6 +31,12 @@
      </div>
      <div ng-if="vm.showReport">
 
+         <div class="flex items-center mb3 autoBlockList-report-counts" ng-if="vm.counts">
+             <umb-icon aria-hidden="true" icon="icon-check color-green" class="mr1"></umb-icon><span class="mr3">{{vm.counts.converted}} converted</span>
+             <umb-icon aria-hidden="true" icon="icon-arrow-right color-grey" class="mr1"></umb-icon><span class="mr3">{{vm.counts.skipped}} skipped</span>
+             <umb-icon aria-hidden="true" icon="icon-alert-alt color-red" class="mr1"></umb-icon><span>{{vm.counts.failed}} failed</span>
+         </div>
+
          <div class="umb-table">
              <div class="umb-table-head">
                  <div class="umb-table-row">
@@ -37,7 +47,7 @@
                  </div>
              </div>
              <div class="umb-table-body">
-                 <div class="umb-table-row" ng-repeat="report in vm.report">
+                 <div class="umb-table-row" ng-repeat="report in vm.lines">
                      <div class="umb-table-cell">
                          <umb-icon icon="icon-check color-green" ng-if="report.status == '0'"  class="umb-table-body__icon"></umb-icon>
                          <umb-icon title="Skipped. Already exists" icon="icon-arrow-right color-grey" ng-if="report.status == '1'"  class="umb-table-body__icon"></umb-icon>

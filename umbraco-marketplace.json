@@ -28,6 +28,10 @@
             "Caption": "Dashboard"
         },
         {
+            "ImageUrl": "https://raw.githubusercontent.com/Lantzify/auto-block-list/master/assets/dashboard-convert-all.png",
+            "Caption": "Dashboard with Convert all and page counts"
+        },
+        {
             "ImageUrl": "https://raw.githubusercontent.com/Lantzify/auto-block-list/master/assets/select.PNG",
             "Caption": "Select"
         },

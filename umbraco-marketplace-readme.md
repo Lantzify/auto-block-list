@@ -11,6 +11,12 @@ With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgra
 - Creates the block list data type based on the old nested content data type.
 - Adds the new data type to the document type.
 - Transfers the existing content to the newly created block list.
+- **Convert all** converts every page that still needs it, one at a time, in id order. Pages that are already converted are left alone. It works from the list as it stands when you click it: pages that start needing conversion during the run aren't added.
+- Each box on the dashboard starts with a count, such as "13 of 18 pages still need converting." The report counts pages, and lists each one as converted, skipped or failed.
+- Pages that still need converting are listed first.
+
+> [!WARNING]
+> Don't save or delete content while Convert all runs. It can hit an Umbraco content cache lock error. On SQLite with `Cache=Shared` in the connection string it can stall the site. Wait for the run to finish.
 
 
 ### Macro Conversion
@@ -22,6 +28,8 @@ With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgra
 3. Converts macro instances in content to block list components
 4. Migrates partial view macros to regular partial views
 5. Updates the rich text editor configuration to include the new block types
+
+Macros has its own **Convert all** button. It converts the pages that still have macros, the same way as above.
 
 
 ## Settings
