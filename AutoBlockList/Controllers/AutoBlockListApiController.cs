@@ -232,12 +232,12 @@ namespace AutoBlockList.Controllers
 			}
 
 			client?.CurrentTask("Saving node: " + content.Name);
-			if (!_contentService.SaveConverted(content, _autoBlockListService.GetSaveAndPublishSetting()))
-			{
-				pageLine.ErrorMessage = PageSaveHelper.SaveCancelledMessage;
+			var save = _contentService.SaveConverted(content, _autoBlockListService.GetSaveAndPublishSetting());
+			pageLine.ErrorMessage = PageSaveHelper.SaveMessage(save);
+			if (!save.Saved)
 				return pageLine;
-			}
 
+			// Saved but not published still counts as converted: the dashboard reads the saved draft.
 			pageLine.Status = AutoBlockListConstants.Status.Success;
 			return pageLine;
 		}

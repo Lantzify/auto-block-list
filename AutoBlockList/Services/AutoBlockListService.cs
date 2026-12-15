@@ -359,12 +359,12 @@ namespace AutoBlockList.Services
 					return pageReport;
 				}
 
-				if (!_contentService.SaveConverted(node, GetSaveAndPublishSetting()))
-				{
-					pageReport.ErrorMessage = PageSaveHelper.SaveCancelledMessage;
+				var save = _contentService.SaveConverted(node, GetSaveAndPublishSetting());
+				pageReport.ErrorMessage = PageSaveHelper.SaveMessage(save);
+				if (!save.Saved)
 					return pageReport;
-				}
 
+				// Saved but not published still counts as converted: the dashboard reads the saved draft.
 				pageReport.Status = AutoBlockListConstants.Status.Success;
 			}
 			catch (Exception ex)

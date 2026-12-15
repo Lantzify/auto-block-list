@@ -21,7 +21,7 @@ const checkLogs = 'Check logs for further details';
 const macroFailed = "A macro wasn't converted. See its line in the report.";
 const loadFailed = 'Failed to load. Try again or check logs for further information.';
 
-const documentTypeNames = ['E2E Text Page', 'E2E Feature List', 'E2E Clash', 'E2E Macro Page', 'E2E Feature', 'E2E FAQ', 'E2E Link', 'E2E Old Feature', 'E2E Rich Block', 'E2E Quote'];
+const documentTypeNames = ['E2E Text Page', 'E2E Feature List', 'E2E Clash', 'E2E Macro Page', 'E2E Feature', 'E2E FAQ', 'E2E Link', 'E2E Old Feature', 'E2E Rich Block', 'E2E Quote', 'E2E Folder'];
 const dataTypeNames = ['E2E Features', 'E2E Throw Features', 'E2E Cancel Features', '[Block list] - E2E Cancel Features', 'E2E Vanish Features', '[Block list] - E2E Vanish Features', featuresBLName, 'E2E FAQs', '[Block list] - E2E FAQs', 'E2E Links', '[Block list] - E2E Links', 'E2E Rich Blocks', 'E2E Rich Grid', 'E2E Cancel Rich Text'];
 const macroName = 'E2E Quote';
 
@@ -152,15 +152,15 @@ function blockList(blocks: { contentTypeKey: string; values?: object }[], layout
 
 type Values = Record<string, unknown>;
 
-// Saves (or publishes) a page. Invariant pages take values; culture variant pages take values per culture.
-async function savePage(umbracoApi: ApiHelpers, type: TextPageType, name: string, values: Values = {}, options: { publish?: boolean; cultures?: Record<string, Values>; existing?: Content } = {}): Promise<Content> {
+// Saves (or publishes) a page, at the root unless a parent is given. Invariant pages take values; culture variant pages take values per culture.
+async function savePage(umbracoApi: ApiHelpers, type: TextPageType, name: string, values: Values = {}, options: { publish?: boolean; cultures?: Record<string, Values>; existing?: Content; parentId?: number } = {}): Promise<Content> {
 	const toProperties = (v: Values) => Object.entries(v).map(([alias, value]) => ({ id: 0, alias, value }));
 	const variants = options.cultures
 		? Object.entries(options.cultures).map(([culture, v]) => ({ name, culture, segment: null, save: true, publish: options.publish ?? false, properties: toProperties(v) }))
 		: [{ name, culture: null, segment: null, save: true, publish: options.publish ?? false, properties: toProperties(values) }];
 	const action = options.existing ? (options.publish ? 'publish' : 'save') : (options.publish ? 'publishNew' : 'saveNew');
 	const saved = await umbracoApi.content.save({
-		id: options.existing?.id ?? 0, parentId: -1, contentTypeAlias: type.alias, action, expireDate: null, releaseDate: null, templateAlias: null, variants,
+		id: options.existing?.id ?? 0, parentId: options.parentId ?? -1, contentTypeAlias: type.alias, action, expireDate: null, releaseDate: null, templateAlias: null, variants,
 	});
 	return { id: saved.id, name, contentTypeKey: type.key };
 }
@@ -1018,6 +1018,22 @@ test.describe('Feature: convert every page that needs it', () => {
 
 		test('copies the two items', async () => {
 			expect(blocks(valueOf(display, 'featuresBL'))).toHaveLength(2);
+		});
+	});
+
+	// Umbraco saves the draft when a publish check fails, so the dashboard shows the page as converted.
+	test.describe('Scenario: saved but not published, under an unpublished parent', () => {
+		let run: Run;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi));
+			const folder = await savePage(umbracoApi, await saveDocumentType(umbracoApi, 'E2E Folder', 'e2eFolder', []), 'Folder', {}, { publish: true });
+			await savePage(umbracoApi, type, 'Home', { features: [feature('One')] }, { publish: true, parentId: folder.id });
+			await umbracoApi.post(`${umbracoApi.baseUrl}${umbracoApiPath}/Content/PostUnpublish`, { id: folder.id, cultures: [] });
+			run = await convert(page, umbracoApi, 'ConvertAllNC');
+		});
+
+		test('converts the page and says why it isn\'t published', async () => {
+			expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.converted, errorMessage: "Saved, but not published: its parent page isn't published." });
 		});
 	});
 
