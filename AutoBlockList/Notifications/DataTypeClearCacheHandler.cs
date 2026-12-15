@@ -2,7 +2,6 @@
 using AutoBlockList.Constants;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Notifications;
-using static Umbraco.Cms.Core.Constants;
 
 namespace AutoBlockList.Notifications
 {
@@ -19,9 +18,6 @@ namespace AutoBlockList.Notifications
 		{
 			_runtimeCache.Clear(AutoBlockListConstants.NCStatusCacheKey);
 			_runtimeCache.Clear(AutoBlockListConstants.MacroStatusCacheKey);
-
-			if (notification.DeletedEntities.Any(x => x.EditorAlias == PropertyEditors.Aliases.NestedContent))
-				_runtimeCache.Clear(AutoBlockListConstants.CacheKey);
 		}
 
 		public void Handle(DataTypeSavedNotification notification)
