@@ -17,6 +17,7 @@ const dataTypeLine = "Converting 'E2E Features' to Block list";
 const documentTypeLine = `Adding data type '${featuresBLName}' to document type 'E2E Text Page'`;
 const elementTypeLine = "Adding data type '[Block list] - E2E Links' to document type 'E2E Feature'";
 const stoppedLine = 'The conversion stopped before it finished';
+const lostLine = 'The connection to the server was lost';
 const checkLogs = 'Check logs for further details';
 const macroFailed = "A macro wasn't converted. See its line in the report.";
 const loadFailed = 'Failed to load. Try again or check logs for further information.';
@@ -172,6 +173,11 @@ async function savePages(umbracoApi: ApiHelpers, type: TextPageType, names: stri
 	for (const name of names)
 		pages.push(await savePage(umbracoApi, type, name, values));
 	return pages;
+}
+
+// Makes a content template from a page, as "Create content template" in the backoffice does.
+async function saveTemplate(umbracoApi: ApiHelpers, page: Content, name: string) {
+	await umbracoApi.post(`${umbracoApi.baseUrl}${umbracoApiPath}/Content/CreateBlueprintFromContent?contentId=${page.id}&name=${encodeURIComponent(name)}`);
 }
 
 const numbered = (count: number) => Array.from({ length: count }, (_, i) => `Page ${String(i + 1).padStart(2, '0')}`);
@@ -376,13 +382,13 @@ async function dropConvertRequest(page: Page, status: number) {
 	});
 }
 
-// Answers the convert request with an error without passing it on, so the server never runs and never sends Done.
-async function failConvertRequest(page: Page, status: number) {
-	await page.route(/\/AutoBlockListApi\/Convert/, (route: Route) => route.fulfill({ status, contentType: 'application/json', body: '{}' }));
+// Answers the convert or remove-all request with an error without passing it on, so the server never runs and never sends Done.
+async function failRunRequest(page: Page, status: number) {
+	await page.route(/\/AutoBlockListApi\/(Convert|RemoveAll)/, (route: Route) => route.fulfill({ status, contentType: 'application/json', body: '{}' }));
 }
 
-// Closes the hub connection after the first SetSubTitle, and refuses every reconnect, so the run is lost to the page.
-async function loseHubAfterFirstPage(page: Page) {
+// Closes the hub connection after the first message of the given kind, and refuses every reconnect, so the run is lost to the page.
+async function loseHubAfterFirst(page: Page, target: string) {
 	let lost = false;
 	await page.route(/\/umbraco\/AutoBlockList\/SyncHub\/negotiate/, (route) => lost ? route.fulfill({ status: 503 }) : route.continue());
 	await page.routeWebSocket(/\/umbraco\/AutoBlockList\/SyncHub/, (ws) => {
@@ -393,7 +399,7 @@ async function loseHubAfterFirstPage(page: Page) {
 		const server = ws.connectToServer();
 		server.onMessage((message) => {
 			ws.send(message);
-			if (typeof message === 'string' && message.includes('"target":"SetSubTitle"')) {
+			if (typeof message === 'string' && message.includes(`"target":"${target}"`)) {
 				lost = true;
 				ws.close();
 			}
@@ -645,6 +651,20 @@ test.describe('Feature: a Nested Content page shows its real status', () => {
 				expect(listedNames(list)).not.toContain('Contact us');
 			});
 		});
+
+		test.describe('Scenario: a content template isn\'t listed', () => {
+			let list: any;
+			test.beforeEach(async ({ umbracoApi }) => {
+				const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi));
+				const home = await savePage(umbracoApi, type, 'Home', { features: [feature('One')] });
+				await saveTemplate(umbracoApi, home, 'Text page template');
+				list = await ncList(umbracoApi);
+			});
+
+			test('lists only the page', async () => {
+				expect(listedNames(list)).toEqual(['Home']);
+			});
+		});
 	});
 });
 
@@ -778,6 +798,21 @@ test.describe('Feature: a macro page shows its real status', () => {
 
 			test('leaves the page out', async () => {
 				expect(listedNames(list)).not.toContain('Contact us');
+			});
+		});
+
+		test.describe('Scenario: a content template isn\'t listed', () => {
+			let list: any;
+			test.beforeEach(async ({ umbracoApi }) => {
+				const alias = await createMacro(umbracoApi);
+				const { type } = await saveMacroPage(umbracoApi);
+				const home = await savePage(umbracoApi, type, 'Home', { body: macroMarkup(alias) });
+				await saveTemplate(umbracoApi, home, 'Macro page template');
+				list = await macroList(umbracoApi);
+			});
+
+			test('lists only the page', async () => {
+				expect(listedNames(list)).toEqual(['Home']);
 			});
 		});
 	});
@@ -2344,14 +2379,18 @@ test.describe('Feature: every run ends', () => {
 		await savePages(umbracoApi, type, ['Home', 'Products', 'Contact us'], { features: [feature('One')] });
 	}
 
+	async function removeAllNestedContent(page: Page) {
+		await openDashboard(page);
+		await page.locator('.umb-box').filter({ hasText: 'Removal - Nested Content' }).getByRole('button', { name: 'Remove all' }).click();
+		await confirmButton(page).click();
+		await waitForReport(page);
+	}
+
 	test.describe('Scenario: Remove all ends in the report', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			test.setTimeout(120_000);
 			await threePages(umbracoApi);
-			await openDashboard(page);
-			await page.locator('.umb-box').filter({ hasText: 'Removal - Nested Content' }).getByRole('button', { name: 'Remove all' }).click();
-			await confirmButton(page).click();
-			await waitForReport(page);
+			await removeAllNestedContent(page);
 		});
 
 		test('shows the report with the removal line', async ({ page }) => {
@@ -2366,7 +2405,7 @@ test.describe('Feature: every run ends', () => {
 	test.describe('Scenario: refused request ends the run', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			await threePages(umbracoApi);
-			await failConvertRequest(page, 400);
+			await failRunRequest(page, 400);
 			await convertAllInDashboard(page);
 		});
 
@@ -2378,7 +2417,7 @@ test.describe('Feature: every run ends', () => {
 	test.describe('Scenario: refused request says why', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			await threePages(umbracoApi);
-			await failConvertRequest(page, 400);
+			await failRunRequest(page, 400);
 			await convertAllInDashboard(page);
 		});
 
@@ -2390,7 +2429,7 @@ test.describe('Feature: every run ends', () => {
 	test.describe('Scenario: stopped notification', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			await threePages(umbracoApi);
-			await failConvertRequest(page, 400);
+			await failRunRequest(page, 400);
 			await convertAllInDashboard(page);
 			await waitForReport(page);
 		});
@@ -2404,7 +2443,7 @@ test.describe('Feature: every run ends', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			test.setTimeout(120_000);
 			await threePages(umbracoApi);
-			await loseHubAfterFirstPage(page);
+			await loseHubAfterFirst(page, 'SetSubTitle');
 			await convertAllInDashboard(page);
 		});
 
@@ -2417,13 +2456,17 @@ test.describe('Feature: every run ends', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			test.setTimeout(120_000);
 			await threePages(umbracoApi);
-			await loseHubAfterFirstPage(page);
+			await loseHubAfterFirst(page, 'SetSubTitle');
 			await convertAllInDashboard(page);
 			await reportRows(page).first().waitFor({ timeout: 90_000 });
 		});
 
-		test('puts the stopped line first, with the lost connection', async ({ page }) => {
-			await expect(reportRows(page).first()).toContainText("The connection to the server was lost. Pages not listed here weren't converted.");
+		test('puts the lost connection first, and says the run may go on', async ({ page }) => {
+			await expect(reportRows(page).first()).toContainText(/The connection to the server was lost\s*The conversion may still be running\. Reload the dashboard to see what's left before you start again\./);
+		});
+
+		test('says so in the notification', async ({ page }) => {
+			await expect(notifications(page)).toContainText('The connection to the server was lost. See the report.');
 		});
 	});
 
@@ -2436,8 +2479,8 @@ test.describe('Feature: every run ends', () => {
 			tasks = await reportTasks(page);
 		});
 
-		test('shows the report without the stopped line', async () => {
-			expect(tasks).not.toContain(stoppedLine);
+		test('shows the report without the stopped or lost line', async () => {
+			expect(tasks.filter((task) => task === stoppedLine || task === lostLine)).toEqual([]);
 		});
 	});
 
@@ -2480,6 +2523,52 @@ test.describe('Feature: every run ends', () => {
 		});
 	});
 
+	test.describe('Scenario: refused Remove all', () => {
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			await threePages(umbracoApi);
+			await failRunRequest(page, 400);
+			await removeAllNestedContent(page);
+		});
+
+		test('puts the stopped line first, about the removal', async ({ page }) => {
+			await expect(reportRows(page).first()).toContainText(/The removal stopped before it finished\s*The server returned an error\. Items not listed here weren't removed\. Check logs for further details/);
+		});
+
+		test('says so in the notification', async ({ page }) => {
+			await expect(notifications(page)).toContainText('The removal stopped before it finished. See the report.');
+		});
+	});
+
+	test.describe('Scenario: connection lost during Remove all', () => {
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			test.setTimeout(120_000);
+			await threePages(umbracoApi);
+			await loseHubAfterFirst(page, 'CurrentTask');
+			await removeAllNestedContent(page);
+		});
+
+		test('puts the lost connection first, and says the removal may go on', async ({ page }) => {
+			await expect(reportRows(page).first()).toContainText(/The connection to the server was lost\s*The removal may still be running\. Check Settings to see what's left before you start again\./);
+		});
+	});
+
+	// Umbraco's loadJs answers the same whether the script loaded or not.
+	test.describe('Scenario: SignalR script doesn\'t load', () => {
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			await threePages(umbracoApi);
+			await page.route(/\/lib\/signalr\/signalr\.min\.js/, (route) => route.abort());
+			await convertAllInDashboard(page);
+		});
+
+		test('says it couldn\'t connect', async ({ page }) => {
+			await expect(converting(page)).toContainText("Couldn't connect to the server to follow the conversion. Nothing was converted.");
+		});
+
+		test('offers Close', async ({ page }) => {
+			await expect(page.locator('.umb-overlay').getByRole('button', { name: 'Close' })).toBeVisible();
+		});
+	});
+
 	// Azure App Service, which Umbraco Cloud runs on, cuts off a request after 230 seconds and answers 500.
 	test.describe('Scenario: host cuts off the request', () => {
 		let tasks: string[];
@@ -2490,8 +2579,8 @@ test.describe('Feature: every run ends', () => {
 			tasks = await reportTasks(page);
 		});
 
-		test('shows the report without the stopped line', async () => {
-			expect(tasks).not.toContain(stoppedLine);
+		test('shows the report without the stopped or lost line', async () => {
+			expect(tasks.filter((task) => task === stoppedLine || task === lostLine)).toEqual([]);
 		});
 	});
 

@@ -28,6 +28,7 @@ namespace AutoBlockList.Constants
 		/// <summary>
 		/// One row per page and property value, for the current version of every non-trashed page of the given
 		/// document types. A page with none of the given properties set still gets one row, with empty property columns.
+		/// Content templates are in the same tables, so the query takes only nodes of the document object type.
 		/// Plain SQL that SQLite and SQL Server both run; every id is a parameter.
 		/// </summary>
 		internal const string SQL_NC_STATUS = @"
@@ -49,6 +50,7 @@ FROM
     LEFT JOIN umbracoPropertyData AS pd ON pd.versionId = cv.id AND pd.propertyTypeId IN (@propertyTypeIds)
 WHERE
     n.trashed = 0
+    AND n.nodeObjectType = @documentObjectType
     AND (d.published = 1 OR d.edited = 1)
     AND c.contentTypeId IN (@contentTypeIds)
 ORDER BY
@@ -69,7 +71,8 @@ ORDER BY
 		/// <summary>
 		/// One row per rich text, Block List or Block Grid value of the current version of every non-trashed page
 		/// whose value matches one of <see cref="MacroLikePatterns"/>. Plain SQL that SQLite and SQL Server both run.
-		/// Parameters: @0 the property type ids, @1.. the patterns in order.
+		/// Content templates are in the same tables, so the query takes only nodes of the document object type.
+		/// Parameters: @0 the property type ids, @1 the document object type, @2.. the patterns in order.
 		/// </summary>
 		internal static readonly string SQL_MACRO_STATUS = @"
 SELECT
@@ -87,10 +90,11 @@ FROM
     INNER JOIN umbracoPropertyData AS pd ON pd.versionId = cv.id
 WHERE
     n.trashed = 0
+    AND n.nodeObjectType = @1
     AND (d.published = 1 OR d.edited = 1)
     AND pd.propertyTypeId IN (@0)
     AND (
-        " + string.Join(" OR ", MacroLikePatterns.Select((_, i) => $"pd.textValue LIKE @{i + 1}")) + @"
+        " + string.Join(" OR ", MacroLikePatterns.Select((_, i) => $"pd.textValue LIKE @{i + 2}")) + @"
     )
 ORDER BY
     n.id ASC";

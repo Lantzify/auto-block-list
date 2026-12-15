@@ -111,7 +111,7 @@ namespace AutoBlockList.Services
 			var statuses = new List<PageStatus>();
 			using (var scope = _scopeProvider.CreateScope(autoComplete: true))
 			{
-				var rows = scope.Database.Query<NestedContentStatusRow>(AutoBlockListConstants.SQL_NC_STATUS, new { propertyTypeIds, contentTypeIds });
+				var rows = scope.Database.Query<NestedContentStatusRow>(AutoBlockListConstants.SQL_NC_STATUS, new { propertyTypeIds, contentTypeIds, documentObjectType = Umbraco.Cms.Core.Constants.ObjectTypes.Document });
 				foreach (var pageRows in ByPage(rows, x => x.PageId))
 				{
 					var first = pageRows[0];
@@ -144,7 +144,7 @@ namespace AutoBlockList.Services
 			if (propertyTypeIds.Count == 0)
 				return Array.Empty<PageStatus>();
 
-			var parameters = new object[] { propertyTypeIds }.Concat(AutoBlockListConstants.MacroLikePatterns).ToArray();
+			var parameters = new object[] { propertyTypeIds, Umbraco.Cms.Core.Constants.ObjectTypes.Document }.Concat(AutoBlockListConstants.MacroLikePatterns).ToArray();
 
 			var statuses = new List<PageStatus>();
 			using (var scope = _scopeProvider.CreateScope(autoComplete: true))
