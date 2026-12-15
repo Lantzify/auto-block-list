@@ -261,6 +261,7 @@ namespace AutoBlockList.Services
 
 				var copied = false;
 				string? missingElementType = null;
+				string? failedProperty = null;
 
 				var allNCProperties = node.Properties.Where(x => x.PropertyType.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent).ToList();
 
@@ -297,6 +298,7 @@ namespace AutoBlockList.Services
 							{
 								_logger.LogError(ex, "Failed to convert content '{0}' for culture '{1}' to block list", ncProperty.PropertyType.Name, culture);
 								report.ErrorMessage = AutoBlockListConstants.CheckLogs;
+								failedProperty ??= ncProperty.PropertyType.Name;
 							}
 
 							_hubContext.Client?.AddReport(report);
@@ -331,6 +333,7 @@ namespace AutoBlockList.Services
 						{
 							_logger.LogError(ex, "Failed to convert content '{0}' to block list", ncProperty.PropertyType.Name);
 							report.ErrorMessage = AutoBlockListConstants.CheckLogs;
+							failedProperty ??= ncProperty.PropertyType.Name;
 						}
 
 						_hubContext.Client?.AddReport(report);
@@ -340,6 +343,12 @@ namespace AutoBlockList.Services
 				if (missingElementType != null)
 				{
 					pageReport.ErrorMessage = string.Format("Element type '{0}' not found. {1}", missingElementType, AutoBlockListConstants.CheckLogs);
+					return pageReport;
+				}
+
+				if (failedProperty != null)
+				{
+					pageReport.ErrorMessage = string.Format("Property '{0}' wasn't converted. {1}", failedProperty, AutoBlockListConstants.CheckLogs);
 					return pageReport;
 				}
 
@@ -424,7 +433,12 @@ namespace AutoBlockList.Services
                     {"udi", new GuidUdi("element", Guid.NewGuid()).ToString() },
                 };
 
-                foreach (var value in ncValue.Where(x => !AutoBlockListConstants.DefaultNC.Contains(x.Key)))
+                var blockListAliases = contentType.CompositionPropertyTypes
+                    .Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent)
+                    .Select(x => string.Format(GetAliasFormatting(), x.Alias))
+                    .ToHashSet();
+
+                foreach (var value in ncValue.Where(x => !AutoBlockListConstants.DefaultNC.Contains(x.Key) && !blockListAliases.Contains(x.Key)))
                 {
                     var elementProperty = contentType.CompositionPropertyTypes.FirstOrDefault(x => x.Alias == value.Key);
 
@@ -505,16 +519,6 @@ namespace AutoBlockList.Services
             return dataTypes.DistinctBy(x => x.Id);
         }
 
-		public IEnumerable<int> GetComposedOf(IEnumerable<int> ids)
-		{
-			var contentTypes = new List<int>();
-
-			foreach (int id in ids)
-				contentTypes.AddRange(_contentTypeService.GetComposedOf(id).Select(x => x.Id));
-
-			return contentTypes;
-		}
-
 		public IEnumerable<IPropertyType> GetPropertyTypes(IContentType contentType)
         {
             var propertyTypes = new List<IPropertyType>();
@@ -541,44 +545,6 @@ namespace AutoBlockList.Services
             }
 
             return contentTypes;
-        }
-
-        public bool HasBLContent(IContent item)
-        {
-            var ok = new List<bool>();
-
-            var ncProperties = item.Properties.Where(x => x.PropertyType.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent);
-
-            foreach (var property in ncProperties)
-            {
-                var blProperty = item.Properties.FirstOrDefault(x => x.Alias == string.Format(GetAliasFormatting(), property.Alias));
-                if (blProperty != null)
-                {
-                    if (property.PropertyType.VariesByCulture())
-                    {
-                        foreach (var language in item.AvailableCultures)
-                        {
-                            var ncValue = property.GetValue(language);
-                            var blValue = blProperty.GetValue(language);
-
-                            ok.Add(ncValue != null && blValue != null || ncValue == null && blValue == null);
-                        }
-                    }
-                    else
-                    {
-                        var ncValue = property.GetValue();
-                        var blValue = blProperty.GetValue();
-
-                        ok.Add(ncValue != null && blValue != null || ncValue == null && blValue == null);
-                    }
-                }
-                else
-                {
-                    ok.Add(false);
-                }
-            }
-
-            return ok.All(x => x);
         }
     }
 }

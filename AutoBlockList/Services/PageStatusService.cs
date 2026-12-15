@@ -108,26 +108,24 @@ namespace AutoBlockList.Services
 			// Block List stores element types by key, the comparison needs the alias. Built once per rebuild.
 			var aliasByKey = contentTypes.ToDictionary(x => x.Key, x => x.Alias);
 
-			List<NestedContentStatusRow> rows;
+			var statuses = new List<PageStatus>();
 			using (var scope = _scopeProvider.CreateScope(autoComplete: true))
 			{
-				rows = scope.Database.Fetch<NestedContentStatusRow>(AutoBlockListConstants.SQL_NC_STATUS, new { propertyTypeIds, contentTypeIds });
-			}
-
-			var statuses = new List<PageStatus>();
-			foreach (var pageRows in rows.GroupBy(x => x.PageId))
-			{
-				var first = pageRows.First();
-				var pairs = documentTypes[first.ContentTypeKey];
-
-				statuses.Add(new PageStatus
+				var rows = scope.Database.Query<NestedContentStatusRow>(AutoBlockListConstants.SQL_NC_STATUS, new { propertyTypeIds, contentTypeIds });
+				foreach (var pageRows in ByPage(rows, x => x.PageId))
 				{
-					Id = first.PageId,
-					Name = first.Name,
-					ContentTypeKey = first.ContentTypeKey,
-					Published = first.Published,
-					Converted = pairs.All(pair => pair.Bl != null && IsPropertyConverted(pageRows, pair.Nc.Id, pair.Bl.Id, aliasFormatting, aliasByKey))
-				});
+					var first = pageRows[0];
+					var pairs = documentTypes[first.ContentTypeKey];
+
+					statuses.Add(new PageStatus
+					{
+						Id = first.PageId,
+						Name = first.Name,
+						ContentTypeKey = first.ContentTypeKey,
+						Published = first.Published,
+						Converted = pairs.All(pair => pair.Bl != null && IsPropertyConverted(pageRows, pair.Nc.Id, pair.Bl.Id, aliasFormatting, aliasByKey))
+					});
+				}
 			}
 
 			return statuses.OrderBy(x => x.Converted).ThenBy(x => x.Id).ToList();
@@ -136,7 +134,8 @@ namespace AutoBlockList.Services
 		private IReadOnlyList<PageStatus> BuildMacroStatus()
 		{
 			var propertyTypeIds = _contentTypeService.GetAll()
-				.SelectMany(x => x.PropertyTypes)
+				.Where(x => !x.IsElement)
+				.SelectMany(x => x.CompositionPropertyTypes)
 				.Where(x => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(x.PropertyEditorAlias))
 				.Select(x => x.Id)
 				.Distinct()
@@ -147,29 +146,45 @@ namespace AutoBlockList.Services
 
 			var parameters = new object[] { propertyTypeIds }.Concat(AutoBlockListConstants.MacroLikePatterns).ToArray();
 
-			List<MacroStatusRow> rows;
+			var statuses = new List<PageStatus>();
 			using (var scope = _scopeProvider.CreateScope(autoComplete: true))
 			{
-				rows = scope.Database.Fetch<MacroStatusRow>(AutoBlockListConstants.SQL_MACRO_STATUS, parameters);
-			}
-
-			// A page is converted when none of its matching values still holds a macro.
-			return rows
-				.GroupBy(x => x.PageId)
-				.Select(pageRows =>
+				var rows = scope.Database.Query<MacroStatusRow>(AutoBlockListConstants.SQL_MACRO_STATUS, parameters);
+				foreach (var pageRows in ByPage(rows, x => x.PageId))
 				{
-					var first = pageRows.First();
-					return new PageStatus
+					var first = pageRows[0];
+					statuses.Add(new PageStatus
 					{
 						Id = first.PageId,
 						Name = first.Name,
 						ContentTypeKey = first.ContentTypeKey,
 						Published = first.Published,
+						// A page is converted when none of its matching values still holds a macro.
 						Converted = !pageRows.Any(x => _macroService.HasMacro(x.Value ?? string.Empty))
-					};
-				})
-				.OrderBy(x => x.Converted).ThenBy(x => x.Id)
-				.ToList();
+					});
+				}
+			}
+
+			return statuses.OrderBy(x => x.Converted).ThenBy(x => x.Id).ToList();
+		}
+
+		// Relies on the status SQL's ORDER BY n.id: a page's rows come together, so only one page's rows are held at a time.
+		private static IEnumerable<List<T>> ByPage<T>(IEnumerable<T> rows, Func<T, int> pageId)
+		{
+			var page = new List<T>();
+			foreach (var row in rows)
+			{
+				if (page.Count > 0 && pageId(page[0]) != pageId(row))
+				{
+					yield return page;
+					page = new List<T>();
+				}
+
+				page.Add(row);
+			}
+
+			if (page.Count > 0)
+				yield return page;
 		}
 
 		// Pairs the two properties' values by language and segment: each pair has to match.

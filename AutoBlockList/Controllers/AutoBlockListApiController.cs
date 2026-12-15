@@ -127,7 +127,7 @@ namespace AutoBlockList.Controllers
 		public IActionResult ConvertAllMacro(ConvertAllDto dto)
 			=> RunConvert(dto.ConnectionId, () => ToContents(PageStatusService.ReadMacroStatusFresh()), (page, contentTypeKey, _) => ConvertMacroPage(page, contentTypeKey));
 
-		// Converts the macros on one page and returns its page line. A page with nothing changed isn't saved.
+		// Converts the macros on one page and returns its page line. A page with nothing changed, or with a macro that failed, isn't saved.
 		// An exception is turned into the failed line by the runner.
 		private ConvertReport ConvertMacroPage(ConvertPage page, Guid contentTypeKey)
 		{
@@ -147,6 +147,7 @@ namespace AutoBlockList.Controllers
 			client?.CurrentTask($"Converting macros on page: '{content.Name}'");
 
 			bool shouldSave = false;
+			bool failed = false;
 
 			var tinyMcePropertyTypes = fullContentType.CompositionPropertyTypes.Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.TinyMce).ToList();
 
@@ -158,13 +159,14 @@ namespace AutoBlockList.Controllers
 				{
 					foreach (var culture in content.AvailableCultures)
 					{
-						if (_autoBlockListMacroService.ProcessContentForMacroConversion(content, tinyMceDataType, culture))
-							shouldSave = true;
+						shouldSave |= _autoBlockListMacroService.ProcessContentForMacroConversion(content, tinyMceDataType, culture, out var macroFailed);
+						failed |= macroFailed;
 					}
 				}
-				else if (_autoBlockListMacroService.ProcessContentForMacroConversion(content, tinyMceDataType))
+				else
 				{
-					shouldSave = true;
+					shouldSave |= _autoBlockListMacroService.ProcessContentForMacroConversion(content, tinyMceDataType, null, out var macroFailed);
+					failed |= macroFailed;
 				}
 			}
 
@@ -187,7 +189,8 @@ namespace AutoBlockList.Controllers
 							if (string.IsNullOrWhiteSpace(stringValue))
 								continue;
 
-							var processedBlockValue = _autoBlockListMacroService.ProcessBlockValues(stringValue, contentTypeKeys, culture);
+							var processedBlockValue = _autoBlockListMacroService.ProcessBlockValues(stringValue, contentTypeKeys, culture, out var macroFailed);
+							failed |= macroFailed;
 
 							if (!string.IsNullOrEmpty(processedBlockValue) && processedBlockValue != stringValue)
 							{
@@ -203,7 +206,8 @@ namespace AutoBlockList.Controllers
 						if (string.IsNullOrWhiteSpace(stringValue))
 							continue;
 
-						var processedBlockValue = _autoBlockListMacroService.ProcessBlockValues(stringValue, contentTypeKeys);
+						var processedBlockValue = _autoBlockListMacroService.ProcessBlockValues(stringValue, contentTypeKeys, null, out var macroFailed);
+						failed |= macroFailed;
 
 						if (!string.IsNullOrEmpty(processedBlockValue) && processedBlockValue != stringValue)
 						{
@@ -212,6 +216,12 @@ namespace AutoBlockList.Controllers
 						}
 					}
 				}
+			}
+
+			if (failed)
+			{
+				pageLine.ErrorMessage = "A macro wasn't converted. See its line in the report.";
+				return pageLine;
 			}
 
 			if (!shouldSave)
@@ -309,7 +319,7 @@ namespace AutoBlockList.Controllers
 
 			return new PagedResult<DisplayAutoBlockListContent>(statuses.TotalItems, statuses.PageNumber, statuses.PageSize)
 			{
-				Items = statuses.Items.Select(x => new DisplayAutoBlockListContent
+				Items = statuses.Items?.Select(x => new DisplayAutoBlockListContent
 				{
 					Id = x.Id,
 					Name = x.Name,

@@ -117,7 +117,11 @@ namespace AutoBlockList.Services
 		}
 
 		public string ProcessTinyMceContentForMacroConversion(string tinyMceContent, IPropertyType tinyMceDataType, string? culture = null)
+			=> ProcessTinyMceContentForMacroConversion(tinyMceContent, tinyMceDataType, culture, out _);
+
+		public string ProcessTinyMceContentForMacroConversion(string tinyMceContent, IPropertyType tinyMceDataType, string? culture, out bool failed)
 		{
+			failed = false;
 			var macroStringReport = new ConvertReport
 			{
 				Status = AutoBlockListConstants.Status.Success
@@ -133,6 +137,7 @@ namespace AutoBlockList.Services
 					macroStringReport.Status = AutoBlockListConstants.Status.Failed;
 					macroStringReport.ErrorMessage = "Failed to parse rich text editor value.";
 					_hubContext.Client?.AddReport(macroStringReport);
+					failed = true;
 					return string.Empty;
 				}
 				
@@ -155,6 +160,7 @@ namespace AutoBlockList.Services
 						macroStringReport.Status = AutoBlockListConstants.Status.Failed;
 						macroStringReport.ErrorMessage = "Macro alias parameter is missing.";
 						_hubContext.Client?.AddReport(macroStringReport);
+						failed = true;
 						continue;
 					}
 
@@ -164,6 +170,7 @@ namespace AutoBlockList.Services
 						macroStringReport.Status = AutoBlockListConstants.Status.Failed;
 						macroStringReport.ErrorMessage = $"Macro with alias '{macroAlias}' not found.";
 						_hubContext.Client?.AddReport(macroStringReport);
+						failed = true;
 						continue;
 					}
 
@@ -173,6 +180,7 @@ namespace AutoBlockList.Services
 						macroStringReport.Status = AutoBlockListConstants.Status.Failed;
 						macroStringReport.ErrorMessage = $"Failed to convert macro '{macro.Name}' to content type.";
 						_hubContext.Client?.AddReport(macroStringReport);
+						failed = true;
 						continue;
 					}
 
@@ -191,6 +199,7 @@ namespace AutoBlockList.Services
 					{
 						dataConvertReport.Status = AutoBlockListConstants.Status.Failed;
 						_hubContext.Client?.AddReport(dataConvertReport);
+						failed = true;
 						continue;
 					}
 
@@ -211,12 +220,17 @@ namespace AutoBlockList.Services
 				macroStringReport.ErrorMessage = ex.Message;
 				_hubContext.Client?.AddReport(macroStringReport);
 				_logger.LogError(ex, "Error processing content for macro conversion: {Message}", ex.Message);
+				failed = true;
 				return string.Empty;
 			}
 		}
 
-		public string ProcessBlockValues(string stringValue, IEnumerable<Guid> contentTypeKeys, string culture = null)
+		public string ProcessBlockValues(string stringValue, IEnumerable<Guid> contentTypeKeys, string? culture = null)
+			=> ProcessBlockValues(stringValue, contentTypeKeys, culture, out _);
+
+		public string ProcessBlockValues(string stringValue, IEnumerable<Guid> contentTypeKeys, string? culture, out bool failed)
 		{
+			failed = false;
 			if (string.IsNullOrEmpty(stringValue))
 				return string.Empty;
 
@@ -257,7 +271,8 @@ namespace AutoBlockList.Services
 					if (tinyMceProperty.PropertyEditorAlias == PropertyEditors.Aliases.BlockList ||
 						tinyMceProperty.PropertyEditorAlias == PropertyEditors.Aliases.BlockGrid)
 					{
-						var nestedValue = ProcessBlockValues(rawValue, contentTypeKeys, culture);
+						var nestedValue = ProcessBlockValues(rawValue, contentTypeKeys, culture, out var nestedFailed);
+						failed |= nestedFailed;
 						if (!string.IsNullOrEmpty(nestedValue) && nestedValue != rawValue)
 						{
 							contentBlock[property.Name] = nestedValue;
@@ -266,7 +281,8 @@ namespace AutoBlockList.Services
 					}
 					else if (tinyMceProperty.PropertyEditorAlias == PropertyEditors.Aliases.TinyMce)
 					{
-						var updatedValue = ProcessTinyMceContentForMacroConversion(rawValue, tinyMceProperty, culture);
+						var updatedValue = ProcessTinyMceContentForMacroConversion(rawValue, tinyMceProperty, culture, out var macroFailed);
+						failed |= macroFailed;
 
 						if (string.IsNullOrEmpty(updatedValue))
 							continue;
@@ -280,8 +296,12 @@ namespace AutoBlockList.Services
 			return changed ? root.ToString(Formatting.None) : stringValue;
 		}
 
-		public bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string culture = null)
+		public bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string? culture = null)
+			=> ProcessContentForMacroConversion(content, tinyMceDataType, culture, out _);
+
+		public bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string? culture, out bool failed)
 		{
+			failed = false;
 			var tinyMceContent = content.GetValue<string>(tinyMceDataType.Alias, culture);
 
 			var macroStringReport = new ConvertReport
@@ -296,7 +316,7 @@ namespace AutoBlockList.Services
 
 			try
 			{
-				var newRichTextEditorValue = ProcessTinyMceContentForMacroConversion(tinyMceContent, tinyMceDataType, culture);
+				var newRichTextEditorValue = ProcessTinyMceContentForMacroConversion(tinyMceContent, tinyMceDataType, culture, out failed);
 
 				if (!string.IsNullOrEmpty(newRichTextEditorValue)) 
 				{
@@ -312,6 +332,7 @@ namespace AutoBlockList.Services
 				macroStringReport.ErrorMessage = ex.Message;
 				_hubContext.Client?.AddReport(macroStringReport);
 				_logger.LogError(ex, "Error processing content for macro conversion: {Message}", ex.Message);
+				failed = true;
 				return false;
 			}
 		}
