@@ -1,5 +1,4 @@
-﻿using NPoco;
-using Umbraco.Cms.Core;
+﻿using Umbraco.Cms.Core;
 using AutoBlockList.Dtos;
 using AutoBlockList.Hubs;
 using Umbraco.Extensions;
@@ -8,9 +7,7 @@ using AutoBlockList.Constants;
 using Umbraco.Cms.Core.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Umbraco.Cms.Core.Logging;
 using Umbraco.Cms.Core.Services;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using AutoBlockList.Helpers;
@@ -19,11 +16,9 @@ using AutoBlockList.Services.interfaces;
 using Umbraco.Cms.Web.Common.Attributes;
 using static Umbraco.Cms.Core.Constants;
 using Microsoft.AspNetCore.Authorization;
-using Umbraco.Cms.Infrastructure.Scoping;
 using Umbraco.Cms.Web.Common.Controllers;
 using Umbraco.Cms.Web.Common.Authorization;
 using Umbraco.Cms.Core.Models.ContentEditing;
-using Umbraco.Cms.Infrastructure.Persistence.Querying;
 
 namespace AutoBlockList.Controllers
 {
@@ -43,14 +38,11 @@ namespace AutoBlockList.Controllers
 		private readonly IAutoBlockListHubClientFactory _autoBlockListHubClientFactory;
 
 		public AutoBlockListApiController(IMacroService macroService,
-			IScopeProvider scopeProvider,
 			AppCaches appCaches,
 			IContentService contentService,
-			IProfilingLogger profilingLogger,
 			IDataTypeService dataTypeService,
 			ILogger<AutoBlockListApiController> logger,
 			IContentTypeService contentTypeService,
-			IHubContext<AutoBlockListHub> hubContext,
 			IAutoBlockListService autoBlockListService,
 			IAutoBlockListMacroService autoBlockListMacroService,
 			IAutoBlockListContext autoBlockListContext,
