@@ -1,8 +1,4 @@
-> [!NOTE]  
-> 2.0.0 introduced the ability to convert macros!
-
-
-Auto block list is an Umbraco package made for v10+. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.
+Auto block list is an Umbraco package made for v13. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.
 
 ## About
 With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgrading can potentially be challenging if you use these features frequently. That's where Auto block list comes in. With one click, AutoBlockList runs the following workflow based on data type.
@@ -14,9 +10,6 @@ With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgra
 - **Convert all** converts every page that still needs it, one at a time, in id order. Pages that are already converted are left alone. It works from the list as it stands when you click it: pages that start needing conversion during the run aren't added.
 - Each box on the dashboard starts with a count, such as "13 of 18 pages still need converting." The report counts pages, and lists each one as converted, skipped or failed.
 - Pages that still need converting are listed first.
-
-> [!WARNING]
-> Don't save or delete content while Convert all runs. It can hit an Umbraco content cache lock error. On SQLite with `Cache=Shared` in the connection string it can stall the site. Wait for the run to finish.
 
 
 ### Macro Conversion
