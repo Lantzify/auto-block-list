@@ -5,7 +5,6 @@ namespace AutoBlockList.Constants
     public static class AutoBlockListConstants
     {
         public const string CheckLogs = "Check logs for further details";
-        public const string CacheKey = "AutoBlockListContentTypes";
         public const string TinyMCECacheKey = "AutoBlockListContentTypesTinyMCE";
         internal const string NCStatusCacheKey = "AutoBlockListNCStatus";
         internal const string MacroStatusCacheKey = "AutoBlockListMacroStatus";
