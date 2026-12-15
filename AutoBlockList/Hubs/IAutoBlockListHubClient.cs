@@ -10,7 +10,6 @@ namespace AutoBlockList.Hubs
         void SetSubTitle<TObject>(TObject item);
         /// <summary>Sets how many pages a run converts. Implementers written before this existed ignore it.</summary>
         void SetTotal<TObject>(TObject item) { }
-        void Done<TObject>(TObject item);
         /// <summary>Tells the client the run is over. Implementers written before this existed ignore it.</summary>
         void Done() { }
     }

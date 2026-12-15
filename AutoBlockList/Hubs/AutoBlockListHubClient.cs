@@ -66,12 +66,6 @@ namespace AutoBlockList.Hubs
             Send("SetTotal", item);
         }
 
-
-        public void Done<TObject>(TObject item)
-		{
-            Send("Done", item);
-		}
-
         public void Done()
         {
             if (_hubContext == null || string.IsNullOrEmpty(_connectionId))
