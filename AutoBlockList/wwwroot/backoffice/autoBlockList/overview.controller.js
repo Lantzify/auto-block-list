@@ -1,5 +1,4 @@
 angular.module("umbraco").controller("autoBlockList.overview.controller", function (
-    $q,
     $http,
     $route,
     editorService,
@@ -39,27 +38,10 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
 
     // Lists and counts load on their own so one failing doesn't blank the other; again after a run.
     function load() {
-        vm.loadingTable = true;
-        vm.loadingMacroTable = true;
-
         reloadCounts();
-
-        return $q.all({
-            getAllContentWithNC: $http.get(api + "GetAllContentWithNC?page=1"),
-            getAllContentWithTinyMce: $http.get(api + "GetAllContentWithTinyMce?page=1")
-        }).then(function (promises) {
-            vm.loadingMacroTable = false;
-            vm.loadingTable = false;
-            vm.pagedContent = promises.getAllContentWithNC.data;
-            vm.pagedContentWithMacros = promises.getAllContentWithTinyMce.data;
-        }, function (err) {
-            vm.loadingMacroTable = false;
-            vm.loadingTable = false;
-            showLoadError(err);
-        });
+        vm.paginator(1);
+        vm.paginatorMacro(1);
     }
-
-    load();
 
     // Each box's description starts with how many pages are left.
     // The lead waits for the list, so the counts and the table appear together.
@@ -310,4 +292,6 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
 
         overlayService.confirm(confirmOptions);
     }
+
+    load();
 });
