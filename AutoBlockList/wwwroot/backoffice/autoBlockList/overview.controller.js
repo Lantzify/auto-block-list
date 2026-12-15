@@ -63,22 +63,22 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
 
     // Each box's description starts with how many pages are left.
     // The lead waits for the list, so the counts and the table appear together.
-    function describe(counts, loading, text) {
+    function describe(counts, loading, left, text) {
         if (loading || !counts || counts.total === 0) {
             return text;
         }
         var lead = counts.needConverting > 0
-            ? counts.needConverting + " of " + counts.total + " pages still need converting."
+            ? counts.needConverting + " of " + counts.total + " pages " + left + "."
             : "Every page is converted.";
         return lead + " " + text;
     }
 
     vm.contentDescription = function () {
-        return describe(vm.ncCounts, vm.loadingTable, "Adds block lists next to the nested content on document types and copies each page's items into them.");
+        return describe(vm.ncCounts, vm.loadingTable, "still need converting", "Adds block lists next to the nested content on document types and copies each page's items into them.");
     };
 
     vm.macroDescription = function () {
-        return describe(vm.macroCounts, vm.loadingMacroTable, "Converts all macros to block lists. It also converts the content to make it work with block list.");
+        return describe(vm.macroCounts, vm.loadingMacroTable, "still have macros", "Converts all macros to block lists. It also converts the content to make it work with block list.");
     };
 
     function reloadCounts() {
