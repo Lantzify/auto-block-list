@@ -17,9 +17,6 @@ namespace AutoBlockList.Notifications
         {
             _runtimeCache.Clear(AutoBlockListConstants.NCStatusCacheKey);
             _runtimeCache.Clear(AutoBlockListConstants.MacroStatusCacheKey);
-
-            if(notification.Changes.Any(x => x.Item.PropertyTypes.Any(p => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(p.PropertyEditorAlias))))
-                _runtimeCache.Clear(AutoBlockListConstants.TinyMCECacheKey);            
         }
     }
 }

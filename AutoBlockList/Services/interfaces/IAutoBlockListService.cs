@@ -33,7 +33,6 @@ namespace AutoBlockList.Services.interfaces
         ConvertReport AddDataTypeToContentType(IContentType contentType, IDataType ncDataType);
 		IDataType? CreateBLDataType(IDataType ncDataType);
         PropertyType? MapPropertyType(IPropertyType propertyType, IDataType ncDataType, IDataType blDataType);
-        IEnumerable<CustomDisplayDataType> GetAllDataTypesWithAlias(string alias);
         IEnumerable<IContentType> GetElementContentTypesFromDataType(IDataType dataType);
         IEnumerable<IPropertyType> GetPropertyTypes(IContentType contentType);
     }

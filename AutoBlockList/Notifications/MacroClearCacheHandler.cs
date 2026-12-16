@@ -16,7 +16,6 @@ namespace AutoBlockList.Notifications
 		public void Handle(MacroDeletedNotification notification)
 		{
 			_runtimeCache.Clear(AutoBlockListConstants.MacroStatusCacheKey);
-			_runtimeCache.Clear(AutoBlockListConstants.TinyMCECacheKey);
 		}
 	}
 }

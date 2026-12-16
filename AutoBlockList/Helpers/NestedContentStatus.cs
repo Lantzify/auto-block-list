@@ -11,14 +11,18 @@ namespace AutoBlockList.Helpers
 		/// True when a Block List value holds the same items as a Nested Content value: the same number
 		/// of items with the same element types in the same order, and the same for Nested Content inside
 		/// each item. Values inside items aren't compared.
+		/// Empty Nested Content has nothing to copy, so it's converted whatever the Block List holds.
 		/// Block List stores element types by key, so <paramref name="contentTypeAliases"/> maps each key to its alias.
 		/// </summary>
 		public static bool IsConverted(string? ncJson, string? blJson, string aliasFormatting, IReadOnlyDictionary<Guid, string> contentTypeAliases)
 		{
-			if (!TryReadNestedContent(ncJson, out var ncItems) || !TryReadBlockList(blJson, out var blItems))
+			if (!TryReadNestedContent(ncJson, out var ncItems))
 				return false;
 
-			return Matches(ncItems, blItems, aliasFormatting, contentTypeAliases);
+			if (ncItems.Count == 0)
+				return true;
+
+			return TryReadBlockList(blJson, out var blItems) && Matches(ncItems, blItems, aliasFormatting, contentTypeAliases);
 		}
 
 		private static bool Matches(List<JObject> ncItems, List<JObject> blItems, string aliasFormatting, IReadOnlyDictionary<Guid, string> contentTypeAliases)

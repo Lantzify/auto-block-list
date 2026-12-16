@@ -7,24 +7,39 @@ namespace AutoBlockList.Helpers
 {
 	internal static class PageSaveHelper
 	{
+		/// <summary>True when a published page has changes that were only saved. Read it before the conversion changes the page.</summary>
+		internal static bool HasUnpublishedChanges(this IContent content)
+		{
+			if (!content.ContentType.VariesByCulture())
+				return content.Edited;
+
+			// Edited is also true for a page with a language that was never published, so check each published language.
+			// A change to a shared value is marked on the default language only, which may not be published, so compare those values.
+			return content.PublishedCultures.Any(content.IsCultureEdited)
+				|| content.Properties.Where(x => !x.PropertyType.VariesByCulture()).SelectMany(x => x.Values).Any(x => x.Culture == null && !Equals(x.EditedValue, x.PublishedValue));
+		}
+
 		/// <summary>
 		/// Saves the page, and publishes it again when it was published and the setting says so, in only the cultures that were published.
-		/// A page whose mandatory language isn't published is only saved.
+		/// A page with unpublished changes, or whose mandatory language isn't published, is only saved.
 		/// Saved is false when nothing was written. Publish is null when the page was only saved.
 		/// </summary>
-		internal static (bool Saved, PublishResult? Publish) SaveConverted(this IContentService contentService, ILocalizationService localizationService, IContent content, bool saveAndPublish)
+		internal static (bool Saved, PublishResult? Publish) SaveConverted(this IContentService contentService, ILocalizationService localizationService, IContent content, bool saveAndPublish, bool hasUnpublishedChanges)
 		{
 			if (!content.Published || !saveAndPublish)
 				return (contentService.Save(content).Success, null);
 
 			var variesByCulture = content.ContentType.VariesByCulture();
 
-			// Publishing without a mandatory language unpublishes the whole page and still answers success. So only save,
-			// and return the result type Umbraco has for it, which the page line turns into the reason.
-			if (variesByCulture && localizationService.GetAllLanguages().Any(x => x.IsMandatory && !content.PublishedCultures.Contains(x.IsoCode, StringComparer.OrdinalIgnoreCase)))
+			// Publishing without a mandatory language unpublishes the whole page and still answers success.
+			var mandatoryCultureMissing = variesByCulture && localizationService.GetAllLanguages().Any(x => x.IsMandatory && !content.PublishedCultures.Contains(x.IsoCode, StringComparer.OrdinalIgnoreCase));
+
+			// So only save, and return a result type the page line turns into the reason. Umbraco has none for unpublished changes and never returns the plain FailedPublish.
+			if (hasUnpublishedChanges || mandatoryCultureMissing)
 			{
 				var saved = contentService.Save(content).Success;
-				return (saved, saved ? new PublishResult(PublishResultType.FailedPublishMandatoryCultureMissing, null, content) : null);
+				var reason = hasUnpublishedChanges ? PublishResultType.FailedPublish : PublishResultType.FailedPublishMandatoryCultureMissing;
+				return (saved, saved ? new PublishResult(reason, null, content) : null);
 			}
 
 			// Without cultures, SaveAndPublish publishes every culture, also one that was only saved.
@@ -58,6 +73,7 @@ namespace AutoBlockList.Helpers
 				PublishResultType.FailedPublishAwaitingRelease or PublishResultType.FailedPublishCultureAwaitingRelease => "it's waiting for its release date.",
 				PublishResultType.FailedPublishCancelledByEvent => "a publish handler on the site cancelled the publish.",
 				PublishResultType.FailedPublishMandatoryCultureMissing => "a mandatory language isn't published.",
+				PublishResultType.FailedPublish => "it has unpublished changes.",
 				PublishResultType.FailedPublishContentInvalid when publish.InvalidProperties?.Any() == true
 					=> $"these properties aren't valid: {string.Join(", ", publish.InvalidProperties.Select(x => $"'{x.PropertyType.Name}'"))}.",
 				PublishResultType.FailedPublishContentInvalid => "its content isn't valid.",

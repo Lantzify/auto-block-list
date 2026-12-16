@@ -222,20 +222,6 @@ namespace AutoBlockList.Services
 			return convertReport;
 		}
 
-		public IEnumerable<CustomDisplayDataType> GetAllDataTypesWithAlias(string alias)
-        {
-            var dataTypes = new List<CustomDisplayDataType>();
-            foreach (var dataType in _dataTypeService.GetAll().Where(x => x.EditorAlias == alias))
-                dataTypes.Add(new CustomDisplayDataType()
-                {
-                    Id = dataType.Id,
-                    Name = dataType.Name,
-                    Icon = dataType.Editor?.Icon
-                });
-
-            return dataTypes;
-        }
-
 		/// <summary>
 		/// Converts the page via <see cref="ConvertContent"/>. It no longer reports the page over the hub
 		/// and no longer throws on a failed save; the outcome is returned through ConvertContent's report line.
@@ -262,6 +248,7 @@ namespace AutoBlockList.Services
 
 				pageReport.Task = ConvertRunner.PageTask(node.Name ?? id.ToString());
 
+				var hasUnpublishedChanges = node.HasUnpublishedChanges();
 				var copied = false;
 				string? missingElementType = null;
 				string? failedProperty = null;
@@ -362,7 +349,7 @@ namespace AutoBlockList.Services
 					return pageReport;
 				}
 
-				var save = _contentService.SaveConverted(_localizationService, node, GetSaveAndPublishSetting());
+				var save = _contentService.SaveConverted(_localizationService, node, GetSaveAndPublishSetting(), hasUnpublishedChanges);
 				pageReport.ErrorMessage = PageSaveHelper.SaveMessage(save);
 				if (!save.Saved)
 					return pageReport;
@@ -393,7 +380,7 @@ namespace AutoBlockList.Services
 			var ncValues = JsonConvert.DeserializeObject<IEnumerable<Dictionary<string, string>>>(value.ToString());
 			var contentData = ConvertNCDataToBLData(ncValues, out missingElementTypeAlias);
 
-			return contentData == null ? string.Empty : SerializeBlockList(contentData);
+			return contentData is { Count: > 0 } ? SerializeBlockList(contentData) : string.Empty;
 		}
 
         private static string SerializeBlockList(List<Dictionary<string, string>> contentData)

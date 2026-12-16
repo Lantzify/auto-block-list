@@ -20,9 +20,10 @@ const stoppedLine = 'The conversion stopped before it finished';
 const lostLine = 'The connection to the server was lost';
 const checkLogs = 'Check logs for further details';
 const macroFailed = "A macro wasn't converted. See its line in the report.";
+const macroLeft = "The page still has a macro in a place the conversion can't reach. Open the page, replace the macro if you see it, and save the page.";
 const loadFailed = 'Failed to load. Try again or check logs for further information.';
 
-const documentTypeNames = ['E2E Text Page', 'E2E Feature List', 'E2E Clash', 'E2E Macro Page', 'E2E Feature', 'E2E FAQ', 'E2E Link', 'E2E Old Feature', 'E2E Rich Block', 'E2E Quote', 'E2E Folder'];
+const documentTypeNames = ['E2E Text Page', 'E2E Feature List', 'E2E Clash', 'E2E Macro Page', 'E2E Feature', 'E2E FAQ', 'E2E Link', 'E2E Old Feature', 'E2E Rich Block', 'E2E Rich Text', 'E2E Quote', 'E2E Folder'];
 const dataTypeNames = ['E2E Features', 'E2E Throw Features', 'E2E Cancel Features', '[Block list] - E2E Cancel Features', 'E2E Vanish Features', '[Block list] - E2E Vanish Features', featuresBLName, 'E2E FAQs', '[Block list] - E2E FAQs', 'E2E Links', '[Block list] - E2E Links', 'E2E Rich Blocks', 'E2E Rich Grid', 'E2E Cancel Rich Text'];
 const macroName = 'E2E Quote';
 
@@ -83,6 +84,20 @@ async function saveBlockEditor(umbracoApi: ApiHelpers, name: string, editor: 'Um
 	return dataType.id;
 }
 
+// Turns off "Allow vary by culture" on a document type and its properties. Umbraco keeps the values it had per language.
+async function stopVaryingByCulture(umbracoApi: ApiHelpers, type: TextPageType) {
+	const display = await JsonHelper.getBody(await umbracoApi.get(`${umbracoApi.baseUrl}${umbracoApiPath}/ContentType/GetById?id=${type.id}`));
+	const groups = display.groups.map((group: any) => ({
+		id: group.id, key: group.key, name: group.name, alias: group.alias, type: group.type, sortOrder: group.sortOrder,
+		properties: group.properties.map((p: any) => ({ ...property(p.alias, p.label, p.dataTypeId, p.sortOrder), id: p.id })),
+	}));
+	await umbracoApi.post(`${umbracoApi.baseUrl}${umbracoApiPath}/ContentType/PostSave`, {
+		id: display.id, key: display.key, parentId: display.parentId, name: display.name, alias: display.alias, icon: display.icon, thumbnail: display.thumbnail, description: '',
+		isContainer: false, isElement: false, allowAsRoot: true, allowCultureVariant: false, allowedContentTypes: [], allowedTemplates: [], defaultTemplate: null,
+		compositeContentTypes: display.compositeContentTypes, groups,
+	});
+}
+
 // Element types "E2E Feature" (title) and, on request, "E2E FAQ", "E2E Old Feature", and "E2E Link" in a Nested Content
 // property "links" inside "E2E Feature" with its "linksBL" beside it. Returns the Nested Content data type "E2E Features".
 async function createFeatures(umbracoApi: ApiHelpers, options: { faq?: boolean; oldFeature?: boolean; links?: boolean; dataTypeName?: string } = {}): Promise<Features> {
@@ -115,9 +130,10 @@ async function removeOldFeatureType(umbracoApi: ApiHelpers, features: Features) 
 }
 
 // Document type "E2E Text Page" with Features, and with featuresBL when asked (the Block List data type the converter would make).
-async function saveTextPage(umbracoApi: ApiHelpers, features: Features, options: { withBlockList?: boolean; cultures?: boolean; faqs?: number } = {}): Promise<TextPageType> {
+// sharedFeatures: the page varies by culture, but every culture has the same Features.
+async function saveTextPage(umbracoApi: ApiHelpers, features: Features, options: { withBlockList?: boolean; cultures?: boolean; sharedFeatures?: boolean; faqs?: number } = {}): Promise<TextPageType> {
 	const variant = options.cultures ?? false;
-	const properties: object[] = [property('features', 'Features', features.id, 0, variant)];
+	const properties: object[] = [property('features', 'Features', features.id, 0, variant && !options.sharedFeatures)];
 	if (options.withBlockList) {
 		const elementKeys = [features.featureKey, ...(features.faqKey ? [features.faqKey] : [])];
 		properties.push(property('featuresBL', 'Features', await saveBlockEditor(umbracoApi, featuresBLName, 'Umbraco.BlockList', elementKeys), 1, variant));
@@ -248,6 +264,7 @@ function blocks(value: unknown): any[] {
 
 const updateDate = (display: any) => display.variants[0].updateDate;
 const stateOf = (display: any, culture: string) => display.variants.find((v: any) => v.language?.culture === culture).state;
+const publishDateOf = (display: any, culture: string) => display.variants.find((v: any) => v.language?.culture === culture).publishDate;
 
 async function ncList(umbracoApi: ApiHelpers, page = 1) {
 	return JsonHelper.getBody(await umbracoApi.get(`${umbracoApi.baseUrl}${autoBlockListApi}/GetAllContentWithNC?page=${page}`));
@@ -562,6 +579,35 @@ test.describe('Feature: a Nested Content page shows its real status', () => {
 		});
 	});
 
+	test.describe('Scenario: empty Nested Content, blocks added by an editor', () => {
+		let list: any;
+		test.beforeEach(async ({ umbracoApi }) => {
+			const features = await createFeatures(umbracoApi);
+			const type = await saveTextPage(umbracoApi, features, { withBlockList: true });
+			await savePage(umbracoApi, type, 'Products', { featuresBL: blockList([{ contentTypeKey: features.featureKey, values: { title: 'New' } }]) });
+			list = await ncList(umbracoApi);
+		});
+
+		test('shows the page as converted', async () => {
+			expect(isConverted(list, 'Products')).toBe(true);
+		});
+	});
+
+	test.describe('Scenario: document type stopped varying by culture', () => {
+		let list: any;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi), { cultures: true });
+			await savePage(umbracoApi, type, 'Home', {}, { cultures: { 'en-US': { features: [feature('One')] }, 'sv-SE': { features: [feature('Ett')] } } });
+			await stopVaryingByCulture(umbracoApi, type);
+			await convert(page, umbracoApi, 'ConvertAllNC');
+			list = await ncList(umbracoApi);
+		});
+
+		test('shows the page as converted, whatever its old language values hold', async () => {
+			expect(isConverted(list, 'Home')).toBe(true);
+		});
+	});
+
 	test.describe('Scenario: Nested Content inside an item', () => {
 		let list: any;
 		test.beforeEach(async ({ umbracoApi }) => {
@@ -758,6 +804,22 @@ test.describe('Feature: a macro page shows its real status', () => {
 
 		test('shows the page as not converted', async () => {
 			expect(isConverted(list, 'Home')).toBe(false);
+		});
+	});
+
+	test.describe('Scenario: document type stopped varying by culture', () => {
+		let list: any;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const alias = await createMacro(umbracoApi);
+			const { type } = await saveMacroPage(umbracoApi, { cultures: true });
+			await savePage(umbracoApi, type, 'Home', {}, { cultures: { 'en-US': { body: macroMarkup(alias) }, 'sv-SE': { body: macroMarkup(alias) } } });
+			await stopVaryingByCulture(umbracoApi, type);
+			await convert(page, umbracoApi, 'ConvertAllMacro');
+			list = await macroList(umbracoApi);
+		});
+
+		test('shows the page as converted, whatever its old language values hold', async () => {
+			expect(isConverted(list, 'Home')).toBe(true);
 		});
 	});
 
@@ -1008,6 +1070,24 @@ test.describe('Feature: convert every page that needs it', () => {
 		});
 	});
 
+	test.describe('Scenario: macro in a block that gets its rich text from a composition', () => {
+		let counts: any;
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const alias = await createMacro(umbracoApi);
+			await saveDocumentType(umbracoApi, 'E2E Rich Text', 'e2eRichText', [property('text', 'Text', -87)], { isElement: true });
+			const richBlockKey = (await saveDocumentType(umbracoApi, 'E2E Rich Block', 'e2eRichBlock', [], { isElement: true, compositions: ['e2eRichText'] })).key;
+			const blocksId = await saveBlockEditor(umbracoApi, 'E2E Rich Blocks', 'Umbraco.BlockList', [richBlockKey]);
+			const type = await saveDocumentType(umbracoApi, 'E2E Macro Page', 'e2eMacroPage', [property('blocks', 'Blocks', blocksId)]);
+			await savePage(umbracoApi, type, 'Home', { blocks: blockList([{ contentTypeKey: richBlockKey, values: { text: macroMarkup(alias) } }]) });
+			await convert(page, umbracoApi, 'ConvertAllMacro');
+			counts = await macroCounts(umbracoApi);
+		});
+
+		test('leaves no macro to convert', async () => {
+			expect(counts).toEqual({ needConverting: 0, total: 1 });
+		});
+	});
+
 	test.describe('Scenario: converted macro pages untouched', () => {
 		let before: string;
 		let after: string;
@@ -1129,6 +1209,90 @@ test.describe('Feature: convert every page that needs it', () => {
 
 			test('sends a total of 0', async () => {
 				expect(callsTo(run, 'SetTotal').map((call) => call.args[0])).toEqual([0]);
+			});
+		});
+
+		// Products' Nested Content is stored as "[]", so there's nothing to copy over the block an editor added.
+		test.describe('Scenario: Nested Content stored as an empty list', () => {
+			let converted: any[];
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const features = await createFeatures(umbracoApi);
+				const type = await saveTextPage(umbracoApi, features, { withBlockList: true });
+				const products = await savePage(umbracoApi, type, 'E2E Empty Products', { featuresBL: blockList([{ contentTypeKey: features.featureKey, values: { title: 'New' } }]) });
+				await convert(page, umbracoApi, 'ConvertNC', [products]);
+				converted = blocks(valueOf(await getPage(umbracoApi, products), 'featuresBL'));
+			});
+
+			test('keeps the block', async () => {
+				expect(converted.map((block) => block.title)).toEqual(['New']);
+			});
+		});
+
+		test.describe('Scenario: a published page with unpublished changes', () => {
+			let run: Run;
+			let display: any;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi));
+				const home = await savePage(umbracoApi, type, 'Home', { features: [feature('One')] }, { publish: true });
+				await savePage(umbracoApi, type, 'Home', { features: [feature('One'), feature('Unfinished')] }, { existing: home });
+				run = await convert(page, umbracoApi, 'ConvertAllNC');
+				display = await getPage(umbracoApi, home);
+			});
+
+			test('keeps the changes unpublished', async () => {
+				expect(display.variants[0].state).toBe('PublishedPendingChanges');
+			});
+
+			test('copies the items to the draft', async () => {
+				expect(blocks(valueOf(display, 'featuresBL'))).toHaveLength(2);
+			});
+
+			test('converts the page and says why it isn\'t published', async () => {
+				expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.converted, errorMessage: 'Saved, but not published: it has unpublished changes.' });
+			});
+		});
+
+		test.describe('Scenario: one published culture with unpublished changes', () => {
+			let run: Run;
+			let display: any;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi), { cultures: true });
+				const english = { features: [feature('One')] };
+				const home = await savePage(umbracoApi, type, 'Home', {}, { publish: true, cultures: { 'en-US': english, 'sv-SE': { features: [feature('Ett')] } } });
+				await savePage(umbracoApi, type, 'Home', {}, { existing: home, cultures: { 'en-US': english, 'sv-SE': { features: [feature('Ett'), feature('Ofärdig')] } } });
+				run = await convert(page, umbracoApi, 'ConvertAllNC');
+				display = await getPage(umbracoApi, home);
+			});
+
+			test('keeps the changes unpublished', async () => {
+				expect(stateOf(display, 'sv-SE')).toBe('PublishedPendingChanges');
+			});
+
+			test('converts the page and says why it isn\'t published', async () => {
+				expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.converted, errorMessage: 'Saved, but not published: it has unpublished changes.' });
+			});
+		});
+
+		// Umbraco marks a change to a shared value on the default language only, and that one isn't published here.
+		test.describe('Scenario: unpublished changes to a value all cultures share', () => {
+			let run: Run;
+			let before: string;
+			let after: string;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const type = await saveTextPage(umbracoApi, await createFeatures(umbracoApi), { cultures: true, sharedFeatures: true });
+				const home = await savePage(umbracoApi, type, 'Home', {}, { publish: ['sv-SE'], cultures: { 'sv-SE': { features: [feature('One')] } } });
+				await savePage(umbracoApi, type, 'Home', {}, { existing: home, cultures: { 'sv-SE': { features: [feature('One'), feature('Unfinished')] } } });
+				before = publishDateOf(await getPage(umbracoApi, home), 'sv-SE');
+				run = await convert(page, umbracoApi, 'ConvertAllNC');
+				after = publishDateOf(await getPage(umbracoApi, home), 'sv-SE');
+			});
+
+			test('doesn\'t publish the page', async () => {
+				expect(after).toBe(before);
+			});
+
+			test('converts the page and says why it isn\'t published', async () => {
+				expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.converted, errorMessage: 'Saved, but not published: it has unpublished changes.' });
 			});
 		});
 
@@ -1372,6 +1536,34 @@ test.describe('Feature: one run, one line per page, one end', () => {
 
 			test('reports the page as skipped', async () => {
 				expect(outcome(lineFor(run, pageLine('Products')))).toEqual({ status: Status.skipped, errorMessage: 'No macros to convert' });
+			});
+		});
+
+		// The block's element type is gone, so its text is no longer a known rich text property, but the macro is still in the value.
+		test.describe('Scenario: a macro the conversion can\'t reach', () => {
+			let run: Run;
+			let body: string;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const alias = await createMacro(umbracoApi);
+				const { type, richBlockKey } = await saveMacroPage(umbracoApi, { blocks: true });
+				const unreachable = blockList([{ contentTypeKey: richBlockKey, values: { text: macroMarkup(alias) } }]);
+				await savePage(umbracoApi, type, 'Home', { blocks: unreachable });
+				const products = await savePage(umbracoApi, type, 'Products', { body: macroMarkup(alias), blocks: unreachable });
+				await umbracoApi.documentTypes.ensureNameNotExists('E2E Rich Block');
+				run = await convert(page, umbracoApi, 'ConvertAllMacro');
+				body = JSON.stringify(valueOf(await getPage(umbracoApi, products), 'body'));
+			});
+
+			test('reports the page as failed, since it stays on the list', async () => {
+				expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.failed, errorMessage: macroLeft });
+			});
+
+			test('reports a page with another macro that does convert as failed too', async () => {
+				expect(outcome(lineFor(run, pageLine('Products')))).toEqual({ status: Status.failed, errorMessage: macroLeft });
+			});
+
+			test('doesn\'t save that page', async () => {
+				expect(body).not.toContain('umb-rte-block');
 			});
 		});
 
@@ -2337,6 +2529,24 @@ test.describe('Feature: follow the run and read the report', () => {
 		});
 	});
 
+	// The copied block holds the macro, so Home is a macro page from then on.
+	test.describe('Scenario: the macro list reloads after converting selected Nested Content', () => {
+		test.beforeEach(async ({ page, umbracoApi }) => {
+			const alias = await createMacro(umbracoApi);
+			await saveDocumentType(umbracoApi, 'E2E Rich Block', 'e2eRichBlock', [property('text', 'Text', -87)], { isElement: true });
+			const type = await saveDocumentType(umbracoApi, 'E2E Text Page', 'e2eTextPage', [property('features', 'Features', await saveNestedContent(umbracoApi, 'E2E Features', ['e2eRichBlock']))]);
+			await savePage(umbracoApi, type, 'Home', { features: [{ key: randomUUID(), name: 'One', ncContentTypeAlias: 'e2eRichBlock', text: macroMarkup(alias) }] });
+			await selectAndConvert(page, ['Home']);
+			await waitForReport(page);
+			await confirmButton(page).click();
+		});
+
+		test('lists the page the count includes', async ({ page }) => {
+			await expect(description(macrosBox(page))).toHaveText(/^1 of 1 pages still have macros\./);
+			await expect(rows(macrosBox(page))).toHaveCount(1);
+		});
+	});
+
 	test.describe('Scenario: the counts reload', () => {
 		test.beforeEach(async ({ page, umbracoApi }) => {
 			await threeOutcomes(umbracoApi);
@@ -2536,6 +2746,26 @@ test.describe('Feature: every run ends', () => {
 
 		test('says so in the notification', async ({ page }) => {
 			await expect(notifications(page)).toContainText('The removal stopped before it finished. See the report.');
+		});
+	});
+
+	test.describe('Scenario: Remove all can\'t read what to remove', () => {
+		test.beforeEach(async ({ page }) => {
+			await page.route(/\/AutoBlockListApi\/RemoveAll/, (route) => route.continue({ headers: { ...route.request().headers(), 'x-e2e-fail-read': 'true' } }));
+		});
+
+		for (const [route, task] of [['RemoveAllMacro', 'Removing macros'], ['RemoveAllNC', 'Removing nested content data types']])
+			test(`${route} sends a failed line, then Done`, async ({ page, umbracoApi }) => {
+				const run = await convert(page, umbracoApi, route);
+				expect(run.messages).toEqual([
+					{ target: 'AddReport', args: [{ task, status: Status.failed, errorMessage: checkLogs, isItem: false }] },
+					{ target: 'Done', args: [] },
+				]);
+			});
+
+		test('says removing failed', async ({ page }) => {
+			await removeAllNestedContent(page);
+			await expect(notifications(page)).toContainText('Removing failed. See the report.');
 		});
 	});
 

@@ -1,8 +1,6 @@
-﻿using Umbraco.Cms.Core;
-using AutoBlockList.Dtos;
+﻿using AutoBlockList.Dtos;
 using AutoBlockList.Hubs;
 using Umbraco.Extensions;
-using Umbraco.Cms.Core.Cache;
 using AutoBlockList.Constants;
 using Umbraco.Cms.Core.Models;
 using Microsoft.AspNetCore.Http;
@@ -18,7 +16,6 @@ using static Umbraco.Cms.Core.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Umbraco.Cms.Web.Common.Controllers;
 using Umbraco.Cms.Web.Common.Authorization;
-using Umbraco.Cms.Core.Models.ContentEditing;
 
 namespace AutoBlockList.Controllers
 {
@@ -27,7 +24,6 @@ namespace AutoBlockList.Controllers
 	public class AutoBlockListApiController : UmbracoApiController
 	{
 		private readonly IMacroService _macroService;
-		private readonly IAppPolicyCache _runtimeCache;
 		private readonly IContentService _contentService;
 		private readonly IDataTypeService _dataTypeService;
 		private readonly ILogger<AutoBlockListApiController> _logger;
@@ -36,9 +32,9 @@ namespace AutoBlockList.Controllers
 		private readonly IAutoBlockListMacroService _autoBlockListMacroService;
 		private readonly IAutoBlockListContext _autoBlockListContext;
 		private readonly IAutoBlockListHubClientFactory _autoBlockListHubClientFactory;
+		private List<Guid>? _macroContentTypeKeys;
 
 		public AutoBlockListApiController(IMacroService macroService,
-			AppCaches appCaches,
 			IContentService contentService,
 			IDataTypeService dataTypeService,
 			ILogger<AutoBlockListApiController> logger,
@@ -50,7 +46,6 @@ namespace AutoBlockList.Controllers
 		{
 			_macroService = macroService;
 			_logger = logger;
-			_runtimeCache = appCaches.RuntimeCache;
 			_contentService = contentService;
 			_dataTypeService = dataTypeService;
 			_contentTypeService = contentTypeService;
@@ -59,38 +54,6 @@ namespace AutoBlockList.Controllers
 			_autoBlockListContext = autoBlockListContext;
 			_autoBlockListHubClientFactory = autoBlockListHubClientFactory;
 		}
-
-		[HttpGet]
-		public IEnumerable<CustomContentTypeReferences> GetContentTypesByPropertyEditorAlias(string alias)
-		{
-			var contentTypeReferences = new List<CustomContentTypeReferences>();
-
-			foreach (var dataType in _autoBlockListService.GetAllDataTypesWithAlias(alias))
-			{
-				var result = new DataTypeReferences();
-				var usages = _dataTypeService.GetReferences(dataType.Id);
-
-				foreach (var entityType in usages.Where(x => x.Key.EntityType == UmbracoObjectTypes.DocumentType.GetUdiType()))
-				{
-					var contentType = _contentTypeService.Get(((GuidUdi)entityType.Key).Guid);
-
-					if (contentType != null && !contentTypeReferences.Any(x => x.Id == contentType.Id))
-						contentTypeReferences.Add(new CustomContentTypeReferences()
-						{
-							Id = contentType.Id,
-							Key = contentType.Key,
-							Alias = contentType.Alias,
-							Icon = contentType.Icon,
-							Name = contentType.Name,
-							IsElement = contentType.IsElement,
-						});
-				}
-			}
-
-			return contentTypeReferences;
-		}
-
-
 
 		#region Macros
 		[HttpGet]
@@ -101,15 +64,11 @@ namespace AutoBlockList.Controllers
 		public ConvertCounts GetMacroCounts()
 			=> PageStatusService.GetMacroCounts();
 
-		private IEnumerable<CustomContentTypeReferences> GetMacroContentTypes()
-			=> _runtimeCache.GetCacheItem(AutoBlockListConstants.TinyMCECacheKey, () =>
-			{
-				var contentTypes = GetContentTypesByPropertyEditorAlias(PropertyEditors.Aliases.TinyMce).ToList();
-				contentTypes.AddRange(GetContentTypesByPropertyEditorAlias(PropertyEditors.Aliases.BlockList));
-				contentTypes.AddRange(GetContentTypesByPropertyEditorAlias(PropertyEditors.Aliases.BlockGrid));
-
-				return contentTypes.Any() ? contentTypes : null;
-			}) ?? Enumerable.Empty<CustomContentTypeReferences>();
+		// Every type that can hold a macro in a block, own properties or composed. Read once per run: the controller lives for one request.
+		private List<Guid> GetMacroContentTypeKeys() => _macroContentTypeKeys ??= _contentTypeService.GetAll()
+			.Where(x => x.CompositionPropertyTypes.Any(p => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(p.PropertyEditorAlias)))
+			.Select(x => x.Key)
+			.ToList();
 
 		[HttpPost]
 		public IActionResult ConvertMacro(ConvertDto dto)
@@ -133,6 +92,7 @@ namespace AutoBlockList.Controllers
 				return pageLine;
 			}
 
+			var hasUnpublishedChanges = content.HasUnpublishedChanges();
 			var fullContentType = _contentTypeService.Get(contentTypeKey)
 				?? throw new InvalidOperationException($"Document type {contentTypeKey} not found");
 
@@ -166,7 +126,7 @@ namespace AutoBlockList.Controllers
 
 			if (blockPropertyTypes.Any())
 			{
-				var contentTypeKeys = GetMacroContentTypes().Select(x => x.Key).ToList();
+				var contentTypeKeys = GetMacroContentTypeKeys();
 
 				foreach (var blockPropertyType in blockPropertyTypes)
 				{
@@ -216,6 +176,13 @@ namespace AutoBlockList.Controllers
 				return pageLine;
 			}
 
+			// Such a page stays on the list, so it failed: "skipped" or "converted" would end the run with the success message.
+			if (HasMacroLeft(content))
+			{
+				pageLine.ErrorMessage = "The page still has a macro in a place the conversion can't reach. Open the page, replace the macro if you see it, and save the page.";
+				return pageLine;
+			}
+
 			if (!shouldSave)
 			{
 				pageLine.Status = AutoBlockListConstants.Status.Skipped;
@@ -226,7 +193,7 @@ namespace AutoBlockList.Controllers
 			client?.CurrentTask("Saving node: " + content.Name);
 			// From the request, not the public constructor, which would change for this one call.
 			var localizationService = HttpContext.RequestServices.GetRequiredService<ILocalizationService>();
-			var save = _contentService.SaveConverted(localizationService, content, _autoBlockListService.GetSaveAndPublishSetting());
+			var save = _contentService.SaveConverted(localizationService, content, _autoBlockListService.GetSaveAndPublishSetting(), hasUnpublishedChanges);
 			pageLine.ErrorMessage = PageSaveHelper.SaveMessage(save);
 			if (!save.Saved)
 				return pageLine;
@@ -235,6 +202,12 @@ namespace AutoBlockList.Controllers
 			pageLine.Status = AutoBlockListConstants.Status.Success;
 			return pageLine;
 		}
+
+		// The same values the dashboard checks: the ones each property uses now, not those left from when it varied by culture.
+		private bool HasMacroLeft(IContent content)
+			=> content.Properties
+				.Where(x => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(x.PropertyType.PropertyEditorAlias))
+				.Any(x => x.Values.Any(v => x.PropertyType.SupportsVariation(v.Culture, v.Segment) && _autoBlockListMacroService.HasMacro(v.EditedValue as string ?? string.Empty)));
 
 		[HttpPost]
 		public IActionResult RemoveAllMacro(ConvertDto dto)
@@ -283,6 +256,17 @@ namespace AutoBlockList.Controllers
 						ErrorMessage = "No macros found to remove"
 					});
 				}
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, "Failed to remove macros");
+				client.AddReport(new ConvertReport()
+				{
+					Task = "Removing macros",
+					Status = AutoBlockListConstants.Status.Failed,
+					ErrorMessage = AutoBlockListConstants.CheckLogs
+				});
+				return Problem(ex.Message, statusCode: StatusCodes.Status500InternalServerError);
 			}
 			finally
 			{
@@ -493,6 +477,17 @@ namespace AutoBlockList.Controllers
 						ErrorMessage = "No nested content data types found to remove"
 					});
 				}
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, "Failed to remove nested content data types");
+				client.AddReport(new ConvertReport()
+				{
+					Task = "Removing nested content data types",
+					Status = AutoBlockListConstants.Status.Failed,
+					ErrorMessage = AutoBlockListConstants.CheckLogs
+				});
+				return Problem(ex.Message, statusCode: StatusCodes.Status500InternalServerError);
 			}
 			finally
 			{

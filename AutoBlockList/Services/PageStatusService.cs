@@ -123,7 +123,7 @@ namespace AutoBlockList.Services
 						Name = first.Name,
 						ContentTypeKey = first.ContentTypeKey,
 						Published = first.Published,
-						Converted = pairs.All(pair => pair.Bl != null && IsPropertyConverted(pageRows, pair.Nc.Id, pair.Bl.Id, aliasFormatting, aliasByKey))
+						Converted = pairs.All(pair => pair.Bl != null && IsPropertyConverted(pageRows, pair.Nc, pair.Bl, aliasFormatting, aliasByKey))
 					});
 				}
 			}
@@ -133,13 +133,13 @@ namespace AutoBlockList.Services
 
 		private IReadOnlyList<PageStatus> BuildMacroStatus()
 		{
-			var propertyTypeIds = _contentTypeService.GetAll()
+			// Per document type: the same composed property can vary by culture on one and not on another.
+			var propertyTypes = _contentTypeService.GetAll()
 				.Where(x => !x.IsElement)
-				.SelectMany(x => x.CompositionPropertyTypes)
-				.Where(x => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(x.PropertyEditorAlias))
-				.Select(x => x.Id)
-				.Distinct()
-				.ToList();
+				.ToDictionary(x => x.Key, x => x.CompositionPropertyTypes
+					.Where(p => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(p.PropertyEditorAlias))
+					.ToDictionary(p => p.Id));
+			var propertyTypeIds = propertyTypes.Values.SelectMany(x => x.Keys).Distinct().ToList();
 
 			if (propertyTypeIds.Count == 0)
 				return Array.Empty<PageStatus>();
@@ -149,7 +149,8 @@ namespace AutoBlockList.Services
 			var statuses = new List<PageStatus>();
 			using (var scope = _scopeProvider.CreateScope(autoComplete: true))
 			{
-				var rows = scope.Database.Query<MacroStatusRow>(AutoBlockListConstants.SQL_MACRO_STATUS, parameters);
+				var rows = scope.Database.Query<MacroStatusRow>(AutoBlockListConstants.SQL_MACRO_STATUS, parameters)
+					.Where(x => propertyTypes.TryGetValue(x.ContentTypeKey, out var onPage) && onPage.TryGetValue(x.PropertyTypeId, out var propertyType) && IsInUse(propertyType, x.LanguageId, x.Segment));
 				foreach (var pageRows in ByPage(rows, x => x.PageId))
 				{
 					var first = pageRows[0];
@@ -188,19 +189,23 @@ namespace AutoBlockList.Services
 		}
 
 		// Pairs the two properties' values by language and segment: each pair has to match.
-		private static bool IsPropertyConverted(IEnumerable<NestedContentStatusRow> pageRows, int ncId, int blId, string aliasFormatting, IReadOnlyDictionary<Guid, string> aliasByKey)
+		private static bool IsPropertyConverted(IEnumerable<NestedContentStatusRow> pageRows, IPropertyType nc, IPropertyType bl, string aliasFormatting, IReadOnlyDictionary<Guid, string> aliasByKey)
 		{
 			var values = new Dictionary<(int Language, string Segment), (string? Nc, string? Bl)>();
 
-			foreach (var row in pageRows.Where(x => x.PropertyTypeId == ncId || x.PropertyTypeId == blId))
+			foreach (var row in pageRows.Where(x => (x.PropertyTypeId == nc.Id && IsInUse(nc, x.LanguageId, x.Segment)) || (x.PropertyTypeId == bl.Id && IsInUse(bl, x.LanguageId, x.Segment))))
 			{
 				var key = (row.LanguageId ?? 0, row.Segment ?? string.Empty);
 				values.TryGetValue(key, out var pair);
-				values[key] = row.PropertyTypeId == ncId ? (row.Value, pair.Bl) : (pair.Nc, row.Value);
+				values[key] = row.PropertyTypeId == nc.Id ? (row.Value, pair.Bl) : (pair.Nc, row.Value);
 			}
 
 			return values.Values.All(x => NestedContentStatus.IsConverted(x.Nc, x.Bl, aliasFormatting, aliasByKey));
 		}
+
+		// Umbraco keeps a property's values per language when it stops varying by culture. Nothing shows or converts them, so they don't count.
+		private static bool IsInUse(IPropertyType propertyType, int? languageId, string? segment)
+			=> propertyType.VariesByCulture() == languageId.HasValue && (propertyType.VariesBySegment() || string.IsNullOrEmpty(segment));
 
 		private class MacroStatusRow
 		{
@@ -208,6 +213,9 @@ namespace AutoBlockList.Services
 			public string? Name { get; set; }
 			public Guid ContentTypeKey { get; set; }
 			public bool Published { get; set; }
+			public int PropertyTypeId { get; set; }
+			public int? LanguageId { get; set; }
+			public string? Segment { get; set; }
 			public string? Value { get; set; }
 		}
 

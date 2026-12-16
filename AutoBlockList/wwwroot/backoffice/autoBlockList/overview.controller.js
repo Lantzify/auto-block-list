@@ -241,8 +241,7 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
                     action: "Convert"
                 }, function () {
                     vm.selectedContent = [];
-                    vm.goToPage(vm.pagedContent.pageNumber);
-                    reloadCounts();
+                    load();
                 });
             }
         }

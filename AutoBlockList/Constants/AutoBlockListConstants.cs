@@ -5,7 +5,6 @@ namespace AutoBlockList.Constants
     public static class AutoBlockListConstants
     {
         public const string CheckLogs = "Check logs for further details";
-        public const string TinyMCECacheKey = "AutoBlockListContentTypesTinyMCE";
         internal const string NCStatusCacheKey = "AutoBlockListNCStatus";
         internal const string MacroStatusCacheKey = "AutoBlockListMacroStatus";
 
@@ -80,6 +79,9 @@ SELECT
     n.text AS Name,
     ctn.uniqueId AS ContentTypeKey,
     d.published AS Published,
+    pd.propertyTypeId AS PropertyTypeId,
+    pd.languageId AS LanguageId,
+    pd.segment AS Segment,
     pd.textValue AS Value
 FROM
     umbracoNode AS n
