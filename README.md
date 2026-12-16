@@ -43,7 +43,7 @@ Macros has its own **Convert all** button. It converts the pages that still have
 }
 ```
 - ``BlockListEditorSize`` Determines the default size when creating a block list data type. Sizes: ``small``, ``medium``, ``large``.
-- ``SaveAndPublish`` When transferring content. If the node should be saved and published or only saved.
+- ``SaveAndPublish`` When transferring content. If the node should be saved and published or only saved. A published page with unpublished changes is always only saved, so those changes don't go live.
 - ``ConvertLabelsToUfm`` Converts nested content labels (``{{title}}``) to Umbraco Flavored Markdown (``{=title}``) used by v14+. Only enable this if you're upgrading right after converting, as v13 can't display these labels.
 - In the ``NameFormatting`` setting the ``{0}`` will be replaced with the nested content data type name. Make sure to keep the ``{0}``. 
 - In the ``AliasFormatting`` setting the ``{0}`` will be replaced with the property alias containing the nested content. Make sure to keep the ``{0}``. 
