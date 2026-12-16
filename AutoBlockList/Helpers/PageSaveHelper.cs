@@ -8,15 +8,25 @@ namespace AutoBlockList.Helpers
 	internal static class PageSaveHelper
 	{
 		/// <summary>True when a published page has changes that were only saved. Read it before the conversion changes the page.</summary>
-		internal static bool HasUnpublishedChanges(this IContent content)
+		internal static bool HasUnpublishedChanges(this IContentService contentService, IContent content)
 		{
-			if (!content.ContentType.VariesByCulture())
-				return content.Edited;
+			if (!content.Published)
+				return false;
+
+			var variesByCulture = content.ContentType.VariesByCulture();
+			var cultures = variesByCulture ? content.PublishedCultures.ToArray() : new string?[] { null };
 
 			// Edited is also true for a page with a language that was never published, so check each published language.
-			// A change to a shared value is marked on the default language only, which may not be published, so compare those values.
-			return content.PublishedCultures.Any(content.IsCultureEdited)
-				|| content.Properties.Where(x => !x.PropertyType.VariesByCulture()).SelectMany(x => x.Values).Any(x => x.Culture == null && !Equals(x.EditedValue, x.PublishedValue));
+			if (variesByCulture ? content.PublishedCultures.Any(content.IsCultureEdited) : content.Edited)
+				return true;
+
+			// Umbraco's flags miss changes: a shared value is marked on the default language only, changing which properties vary
+			// by culture resets them, and a template doesn't set them. So compare the draft with the published version too.
+			return cultures.Any(x => content.GetCultureName(x) != content.GetPublishName(x))
+				|| content.Properties.Any(property => property.Values.Any(x => !Equals(x.EditedValue, x.PublishedValue)
+					&& (property.PropertyType.VariesByCulture() ? cultures.Contains(x.Culture, StringComparer.OrdinalIgnoreCase) : x.Culture == null)))
+				// GetById leaves PublishTemplateId empty.
+				|| contentService.GetVersion(content.PublishedVersionId)?.TemplateId != content.TemplateId;
 		}
 
 		/// <summary>

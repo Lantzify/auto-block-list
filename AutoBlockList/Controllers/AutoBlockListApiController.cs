@@ -92,7 +92,7 @@ namespace AutoBlockList.Controllers
 				return pageLine;
 			}
 
-			var hasUnpublishedChanges = content.HasUnpublishedChanges();
+			var hasUnpublishedChanges = _contentService.HasUnpublishedChanges(content);
 			var fullContentType = _contentTypeService.Get(contentTypeKey)
 				?? throw new InvalidOperationException($"Document type {contentTypeKey} not found");
 

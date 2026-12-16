@@ -26,6 +26,7 @@ const loadFailed = 'Failed to load. Try again or check logs for further informat
 const documentTypeNames = ['E2E Text Page', 'E2E Feature List', 'E2E Clash', 'E2E Macro Page', 'E2E Feature', 'E2E FAQ', 'E2E Link', 'E2E Old Feature', 'E2E Rich Block', 'E2E Rich Text', 'E2E Quote', 'E2E Folder'];
 const dataTypeNames = ['E2E Features', 'E2E Throw Features', 'E2E Cancel Features', '[Block list] - E2E Cancel Features', 'E2E Vanish Features', '[Block list] - E2E Vanish Features', featuresBLName, 'E2E FAQs', '[Block list] - E2E FAQs', 'E2E Links', '[Block list] - E2E Links', 'E2E Rich Blocks', 'E2E Rich Grid', 'E2E Cancel Rich Text'];
 const macroName = 'E2E Quote';
+const templateAliases = ['e2eFirst', 'e2eSecond'];
 
 type Report = { task: string; status: number; errorMessage?: string; isItem?: boolean };
 type HubMessage = { target: string; args: unknown[] };
@@ -39,6 +40,8 @@ async function cleanUp(umbracoApi: ApiHelpers) {
 	await umbracoApi.content.clearRecycleBin();
 	for (const name of documentTypeNames)
 		await umbracoApi.documentTypes.ensureNameNotExists(name);
+	for (const alias of templateAliases)
+		await umbracoApi.templates.ensureNameNotExists(alias);
 	for (const name of dataTypeNames)
 		await umbracoApi.dataTypes.ensureNameNotExists(name);
 	await umbracoApi.macros.ensureNameNotExists(macroName);
@@ -56,11 +59,11 @@ function property(alias: string, label: string, dataTypeId: number, sortOrder = 
 	};
 }
 
-async function saveDocumentType(umbracoApi: ApiHelpers, name: string, alias: string, properties: object[], options: { isElement?: boolean; compositions?: string[]; allowCultureVariant?: boolean } = {}) {
+async function saveDocumentType(umbracoApi: ApiHelpers, name: string, alias: string, properties: object[], options: { isElement?: boolean; compositions?: string[]; allowCultureVariant?: boolean; templates?: string[] } = {}) {
 	const response = await umbracoApi.post(`${umbracoApi.baseUrl}${umbracoApiPath}/ContentType/PostSave`, {
 		id: 0, parentId: -1, name, alias, icon: options.isElement ? 'icon-science' : 'icon-document', thumbnail: 'folder.png', description: '',
 		isContainer: false, isElement: options.isElement ?? false, allowAsRoot: !options.isElement,
-		allowCultureVariant: options.allowCultureVariant ?? false, allowedContentTypes: [], allowedTemplates: [], defaultTemplate: null,
+		allowCultureVariant: options.allowCultureVariant ?? false, allowedContentTypes: [], allowedTemplates: options.templates ?? [], defaultTemplate: options.templates?.[0] ?? null,
 		compositeContentTypes: options.compositions ?? [],
 		groups: [{ name: 'Content', alias: 'content', type: 'Group', sortOrder: 0, properties }],
 	});
@@ -84,16 +87,16 @@ async function saveBlockEditor(umbracoApi: ApiHelpers, name: string, editor: 'Um
 	return dataType.id;
 }
 
-// Turns off "Allow vary by culture" on a document type and its properties. Umbraco keeps the values it had per language.
-async function stopVaryingByCulture(umbracoApi: ApiHelpers, type: TextPageType) {
+// Turns off "Allow vary by culture" on a document type and its properties, or on one property only. Umbraco keeps the values it had per language.
+async function stopVaryingByCulture(umbracoApi: ApiHelpers, type: TextPageType, onlyProperty?: string) {
 	const display = await JsonHelper.getBody(await umbracoApi.get(`${umbracoApi.baseUrl}${umbracoApiPath}/ContentType/GetById?id=${type.id}`));
 	const groups = display.groups.map((group: any) => ({
 		id: group.id, key: group.key, name: group.name, alias: group.alias, type: group.type, sortOrder: group.sortOrder,
-		properties: group.properties.map((p: any) => ({ ...property(p.alias, p.label, p.dataTypeId, p.sortOrder), id: p.id })),
+		properties: group.properties.map((p: any) => ({ ...property(p.alias, p.label, p.dataTypeId, p.sortOrder, onlyProperty !== undefined && onlyProperty !== p.alias && p.allowCultureVariant), id: p.id })),
 	}));
 	await umbracoApi.post(`${umbracoApi.baseUrl}${umbracoApiPath}/ContentType/PostSave`, {
 		id: display.id, key: display.key, parentId: display.parentId, name: display.name, alias: display.alias, icon: display.icon, thumbnail: display.thumbnail, description: '',
-		isContainer: false, isElement: false, allowAsRoot: true, allowCultureVariant: false, allowedContentTypes: [], allowedTemplates: [], defaultTemplate: null,
+		isContainer: false, isElement: false, allowAsRoot: true, allowCultureVariant: onlyProperty !== undefined, allowedContentTypes: [], allowedTemplates: [], defaultTemplate: null,
 		compositeContentTypes: display.compositeContentTypes, groups,
 	});
 }
@@ -145,6 +148,23 @@ async function saveTextPage(umbracoApi: ApiHelpers, features: Features, options:
 	return saveDocumentType(umbracoApi, 'E2E Text Page', 'e2eTextPage', properties, { allowCultureVariant: variant });
 }
 
+// "E2E Text Page" with Features and two templates, each showing its own alias.
+async function textPageWithTemplates(umbracoApi: ApiHelpers): Promise<TextPageType> {
+	for (const alias of templateAliases) {
+		await umbracoApi.templates.saveTemplate({ id: 0, name: alias, alias, path: '-1,0', virtualPath: `/Views/${alias}.cshtml`, content: '', notifications: [] });
+		// Umbraco saves a new template without its content.
+		await umbracoApi.templates.edit(alias, `@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage\n@{ Layout = null; }\n${alias}`);
+	}
+	const features = await createFeatures(umbracoApi);
+	return saveDocumentType(umbracoApi, 'E2E Text Page', 'e2eTextPage', [property('features', 'Features', features.id)], { templates: templateAliases });
+}
+
+// "E2E Text Page" that varies by culture, with a title per culture, and Features per culture or shared.
+async function textPageWithTitle(umbracoApi: ApiHelpers, featuresVary: boolean): Promise<TextPageType> {
+	const features = await createFeatures(umbracoApi);
+	return saveDocumentType(umbracoApi, 'E2E Text Page', 'e2eTextPage', [property('features', 'Features', features.id, 0, featuresVary), property('title', 'Title', -88, 1, true)], { allowCultureVariant: true });
+}
+
 // Adding featuresBL to E2E Text Page fails: it gets Features from the composition E2E Feature List, which E2E Clash also
 // uses, and E2E Clash already has its own featuresBL, so saving the composition with a second one is refused.
 async function saveFailingTextPage(umbracoApi: ApiHelpers, features: Features): Promise<TextPageType> {
@@ -171,7 +191,7 @@ type Values = Record<string, unknown>;
 
 // Saves (or publishes) a page, at the root unless a parent is given. Invariant pages take values; culture variant pages take values per culture.
 // publish: true publishes every culture; a list of cultures publishes only those and saves the rest.
-async function savePage(umbracoApi: ApiHelpers, type: TextPageType, name: string, values: Values = {}, options: { publish?: boolean | string[]; cultures?: Record<string, Values>; existing?: Content; parentId?: number } = {}): Promise<Content> {
+async function savePage(umbracoApi: ApiHelpers, type: TextPageType, name: string, values: Values = {}, options: { publish?: boolean | string[]; cultures?: Record<string, Values>; existing?: Content; parentId?: number; template?: string } = {}): Promise<Content> {
 	const toProperties = (v: Values) => Object.entries(v).map(([alias, value]) => ({ id: 0, alias, value }));
 	const publishes = (culture: string) => Array.isArray(options.publish) ? options.publish.includes(culture) : options.publish ?? false;
 	const variants = options.cultures
@@ -179,7 +199,7 @@ async function savePage(umbracoApi: ApiHelpers, type: TextPageType, name: string
 		: [{ name, culture: null, segment: null, save: true, publish: options.publish === true, properties: toProperties(values) }];
 	const action = options.existing ? (options.publish ? 'publish' : 'save') : (options.publish ? 'publishNew' : 'saveNew');
 	const saved = await umbracoApi.content.save({
-		id: options.existing?.id ?? 0, parentId: options.parentId ?? -1, contentTypeAlias: type.alias, action, expireDate: null, releaseDate: null, templateAlias: null, variants,
+		id: options.existing?.id ?? 0, parentId: options.parentId ?? -1, contentTypeAlias: type.alias, action, expireDate: null, releaseDate: null, templateAlias: options.template ?? null, variants,
 	});
 	return { id: saved.id, name, contentTypeKey: type.key };
 }
@@ -1289,6 +1309,93 @@ test.describe('Feature: convert every page that needs it', () => {
 
 			test('doesn\'t publish the page', async () => {
 				expect(after).toBe(before);
+			});
+
+			test('converts the page and says why it isn\'t published', async () => {
+				expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.converted, errorMessage: 'Saved, but not published: it has unpublished changes.' });
+			});
+		});
+
+		// Umbraco shows a page as published after only its template changed.
+		test.describe('Scenario: another template picked but not published', () => {
+			let run: Run;
+			let live: string;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const type = await textPageWithTemplates(umbracoApi);
+				const values = { features: [feature('One')] };
+				const home = await savePage(umbracoApi, type, 'Home', values, { publish: true, template: 'e2eFirst' });
+				await savePage(umbracoApi, type, 'Home', values, { existing: home, template: 'e2eSecond' });
+				run = await convert(page, umbracoApi, 'ConvertAllNC');
+				await page.goto('/');
+				live = await page.innerText('body');
+			});
+
+			test('keeps the template on the live page', async () => {
+				expect(live).toBe('e2eFirst');
+			});
+
+			test('converts the page and says why it isn\'t published', async () => {
+				expect(outcome(lineFor(run, pageLine('Home')))).toEqual({ status: Status.converted, errorMessage: 'Saved, but not published: it has unpublished changes.' });
+			});
+		});
+
+		test.describe('Scenario: a published page with a template and nothing left to publish', () => {
+			let display: any;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				const type = await textPageWithTemplates(umbracoApi);
+				const home = await savePage(umbracoApi, type, 'Home', { features: [feature('One')] }, { publish: true, template: 'e2eSecond' });
+				await convert(page, umbracoApi, 'ConvertAllNC');
+				display = await getPage(umbracoApi, home);
+			});
+
+			test('publishes the converted page', async () => {
+				expect(display.variants[0].state).toBe('Published');
+			});
+		});
+
+		// Umbraco forgets that a page has unpublished changes when a property on its document type stops varying by culture.
+		for (const { change, name, items } of [
+			{ change: 'a value', name: 'Home', items: ['One', 'Unfinished'] },
+			{ change: 'the name', name: 'Unfinished', items: ['One'] },
+		]) {
+			test.describe(`Scenario: unpublished changes to ${change}, then the document type stops varying by culture`, () => {
+				let run: Run;
+				let display: any;
+				test.beforeEach(async ({ page, umbracoApi }) => {
+					const type = await textPageWithTitle(umbracoApi, false);
+					const home = await savePage(umbracoApi, type, 'Home', {}, { publish: true, cultures: { 'en-US': { features: [feature('One')], title: 'Hi' } } });
+					await savePage(umbracoApi, type, name, {}, { existing: home, cultures: { 'en-US': { features: items.map((item) => feature(item)), title: 'Hi' } } });
+					await stopVaryingByCulture(umbracoApi, type);
+					run = await convert(page, umbracoApi, 'ConvertAllNC');
+					display = await getPage(umbracoApi, home);
+				});
+
+				test('keeps the changes unpublished', async () => {
+					expect(display.variants[0].state).toBe('PublishedPendingChanges');
+				});
+
+				test('converts the page and says why it isn\'t published', async () => {
+					expect(outcome(lineFor(run, pageLine(name)))).toEqual({ status: Status.converted, errorMessage: 'Saved, but not published: it has unpublished changes.' });
+				});
+			});
+		}
+
+		test.describe('Scenario: unpublished changes in one culture, then another property stops varying by culture', () => {
+			let run: Run;
+			let display: any;
+			test.beforeEach(async ({ page, umbracoApi }) => {
+				await umbracoApi.languages.createLanguage('sv-SE');
+				const type = await textPageWithTitle(umbracoApi, true);
+				const english = { features: [feature('One')], title: 'Hi' };
+				const home = await savePage(umbracoApi, type, 'Home', {}, { publish: true, cultures: { 'en-US': english, 'sv-SE': { features: [feature('Ett')], title: 'Hej' } } });
+				await savePage(umbracoApi, type, 'Home', {}, { existing: home, cultures: { 'en-US': english, 'sv-SE': { features: [feature('Ett'), feature('Ofärdig')], title: 'Hej' } } });
+				await stopVaryingByCulture(umbracoApi, type, 'title');
+				run = await convert(page, umbracoApi, 'ConvertAllNC');
+				display = await getPage(umbracoApi, home);
+			});
+
+			test('keeps the changes unpublished', async () => {
+				expect(stateOf(display, 'sv-SE')).toBe('PublishedPendingChanges');
 			});
 
 			test('converts the page and says why it isn\'t published', async () => {

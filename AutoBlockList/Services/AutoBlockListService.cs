@@ -248,7 +248,7 @@ namespace AutoBlockList.Services
 
 				pageReport.Task = ConvertRunner.PageTask(node.Name ?? id.ToString());
 
-				var hasUnpublishedChanges = node.HasUnpublishedChanges();
+				var hasUnpublishedChanges = _contentService.HasUnpublishedChanges(node);
 				var copied = false;
 				string? missingElementType = null;
 				string? failedProperty = null;
