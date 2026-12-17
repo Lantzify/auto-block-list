@@ -59,9 +59,6 @@ Macros has its own **Convert all** button. It converts the pages that still have
 6. **Start conversion** and monitor progress
 7. **Review results** in the detailed report
 
-## Contributing
-
-If you would like to help me improve this package, feel free to create a pull request!
 
 ## Issues
 
