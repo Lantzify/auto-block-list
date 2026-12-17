@@ -5,4 +5,5 @@
     <li>Replace existing macro with new block</li>
     <li>Create new partial views</li>
 </ul>
+<p ng-if="model.needConverting > 0">This converts the <strong>{{model.needConverting}} {{model.needConverting === 1 ? 'page' : 'pages'}}</strong> that still {{model.needConverting === 1 ? 'has' : 'have'}} macros, one at a time.</p>
 Are you sure you want to continue? This action cannot be undone. <strong>It's recomended to do an database backup first.</strong>

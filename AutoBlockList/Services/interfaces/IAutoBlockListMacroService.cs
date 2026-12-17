@@ -11,9 +11,27 @@ namespace AutoBlockList.Services.interfaces
 		string[] GetMacroStrings(string content);
 		Dictionary<string, object> GetParametersFromMacro(string macroString);
 		bool HasMacro(string content);
-		string ProcessBlockValues(string stringValue, IEnumerable<Guid> contentTypeKeys, string culture = null);
-		string ProcessTinyMceContentForMacroConversion(string tinyMceContent, IPropertyType tinyMceDataType, string culture = null);
-		bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string culture = null);
+		string ProcessBlockValues(string stringValue, IEnumerable<Guid> contentTypeKeys, string? culture = null);
+		/// <summary>Also says whether a macro failed to convert. The default can't know, so it says none did.</summary>
+		string ProcessBlockValues(string stringValue, IEnumerable<Guid> contentTypeKeys, string? culture, out bool failed)
+		{
+			failed = false;
+			return ProcessBlockValues(stringValue, contentTypeKeys, culture);
+		}
+		string ProcessTinyMceContentForMacroConversion(string tinyMceContent, IPropertyType tinyMceDataType, string? culture = null);
+		/// <summary>Also says whether a macro failed to convert. The default can't know, so it says none did.</summary>
+		string ProcessTinyMceContentForMacroConversion(string tinyMceContent, IPropertyType tinyMceDataType, string? culture, out bool failed)
+		{
+			failed = false;
+			return ProcessTinyMceContentForMacroConversion(tinyMceContent, tinyMceDataType, culture);
+		}
+		bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string? culture = null);
+		/// <summary>Also says whether a macro failed to convert. The default can't know, so it says none did.</summary>
+		bool ProcessContentForMacroConversion(IContent content, IPropertyType tinyMceDataType, string? culture, out bool failed)
+		{
+			failed = false;
+			return ProcessContentForMacroConversion(content, tinyMceDataType, culture);
+		}
 		ContentType ConvertMacroToContentType(IMacro macro);
 		ConvertReport CreatePartialView(IMacro macro, string contentTypeAlias);
 		Dictionary<string, object> ConvertMacroParameterValues(Dictionary<string, object> parameters, IContentTypeComposition contentType);

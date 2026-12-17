@@ -1,10 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
-import 'dotenv/config';
+import { config } from 'dotenv';
+import { join } from 'node:path';
+
+// Paths resolve from this folder, so the tests run the same when started from the repo root (as editors do).
+config({ path: join(__dirname, '.env') });
 
 // Umbraco's helpers read URL, not Playwright's baseURL.
 process.env.URL ??= 'https://localhost:6830';
 
-export const STORAGE_STATE = 'playwright/.auth/user.json';
+export const STORAGE_STATE = join(__dirname, 'playwright/.auth/user.json');
 
 export default defineConfig({
 	testDir: './tests',

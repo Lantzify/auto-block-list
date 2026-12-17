@@ -5,8 +5,7 @@ using Umbraco.Cms.Core.Notifications;
 
 namespace AutoBlockList.Notifications
 {
-    public class ContentClearCacheHandler : INotificationHandler<ContentSavedNotification>,
-											INotificationHandler<ContentDeletedNotification>
+    public class ContentClearCacheHandler : INotificationHandler<ContentTreeChangeNotification>
     {
         private readonly IAppPolicyCache _runtimeCache;
         public ContentClearCacheHandler(AppCaches appCaches)
@@ -14,16 +13,11 @@ namespace AutoBlockList.Notifications
             _runtimeCache = appCaches.RuntimeCache;
         }
 
-		public void Handle(ContentSavedNotification notification)
+		// Save, publish, move, trash and delete all end up here.
+		public void Handle(ContentTreeChangeNotification notification)
 		{
-			if (notification.SavedEntities.Any(x => x.Properties.Any(p => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(p.PropertyType.PropertyEditorAlias))))
-				_runtimeCache.ClearByKey("AutoBlockListContentTypesTinyMCE_Page_");
-		}
-
-		public void Handle(ContentDeletedNotification notification)
-		{
-			if (notification.DeletedEntities.Any(x => x.Properties.Any(p => AutoBlockListConstants.RichTextEditor_Block_Alias.Contains(p.PropertyType.PropertyEditorAlias))))
-				_runtimeCache.ClearByKey("AutoBlockListContentTypesTinyMCE_Page_");
+			_runtimeCache.Clear(AutoBlockListConstants.NCStatusCacheKey);
+			_runtimeCache.Clear(AutoBlockListConstants.MacroStatusCacheKey);
 		}
 	}
 }

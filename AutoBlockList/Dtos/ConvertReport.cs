@@ -13,5 +13,8 @@ namespace AutoBlockList.Dtos
 
         [DataMember]
         public string? ErrorMessage { get; set; }
+
+        [DataMember]
+        public bool IsItem { get; set; }
     }
 }

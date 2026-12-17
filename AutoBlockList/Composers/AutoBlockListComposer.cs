@@ -18,8 +18,8 @@ namespace AutoBlockList.Composers
             builder.ManifestFilters().Append<AutoBlockListManifestFilter>();
 
             builder.AddNotificationHandler<ContentTypeChangedNotification, ContentTypeChangedClearCacheHandler>()
-                    .AddNotificationHandler<ContentSavedNotification, ContentClearCacheHandler>()
-                    .AddNotificationHandler<ContentDeletedNotification, ContentClearCacheHandler>()
+                    .AddNotificationHandler<ContentTreeChangeNotification, ContentClearCacheHandler>()
+                    .AddNotificationHandler<DataTypeSavedNotification, DataTypeClearCacheHandler>()
                     .AddNotificationHandler<DataTypeDeletedNotification, DataTypeClearCacheHandler>()
                     .AddNotificationHandler<MacroDeletedNotification, MacroClearCacheHandler>();
 
@@ -27,7 +27,9 @@ namespace AutoBlockList.Composers
 							.AddScoped<IAutoBlockListContext, AutoBlockListContext>();
 
 			builder.Services.AddScoped<IAutoBlockListService, AutoBlockListService>()
-                            .AddScoped<IAutoBlockListMacroService, AutoBlockListMacroService>();
+                            .AddScoped<IAutoBlockListMacroService, AutoBlockListMacroService>()
+                            .AddScoped<PageStatusService>()
+                            .AddScoped<ConvertRunner>();
 
             builder.Services.AddOptions<AutoBlockListSettings>()
                 .Bind(builder.Config.GetSection(AutoBlockListSettings.AutoBlockList));

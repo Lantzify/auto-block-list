@@ -1,8 +1,4 @@
-> [!NOTE]  
-> 2.0.0 introduced the ability to convert macros!
-
-
-Auto block list is an Umbraco package made for v10+. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.
+Auto block list is an Umbraco package made for v13. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.
 
 ## About
 With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgrading can potentially be challenging if you use these features frequently. That's where Auto block list comes in. With one click, AutoBlockList runs the following workflow based on data type.
@@ -11,6 +7,9 @@ With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgra
 - Creates the block list data type based on the old nested content data type.
 - Adds the new data type to the document type.
 - Transfers the existing content to the newly created block list.
+- **Convert all** converts every page that still needs it, one at a time, in id order. Pages that are already converted are left alone. It works from the list as it stands when you click it: pages that start needing conversion during the run aren't added.
+- Each box on the dashboard starts with a count, such as "13 of 18 pages still need converting." The report counts pages, and lists each one as converted, skipped or failed.
+- Pages that still need converting are listed first.
 
 
 ### Macro Conversion
@@ -22,6 +21,8 @@ With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgra
 3. Converts macro instances in content to block list components
 4. Migrates partial view macros to regular partial views
 5. Updates the rich text editor configuration to include the new block types
+
+Macros has its own **Convert all** button. It converts the pages that still have macros, the same way as above.
 
 
 ## Settings
@@ -36,7 +37,7 @@ With the removal of nested content in Umbraco 13 and macros in Umbraco 14, upgra
 }
 ```
 - ``BlockListEditorSize`` Determines the default size when creating a block list data type. Sizes: ``small``, ``medium``, ``large``.
-- ``SaveAndPublish`` When transferring content. If the node should be saved and published or only saved.
+- ``SaveAndPublish`` When transferring content. If the node should be saved and published or only saved. A published page with unpublished changes is always only saved, so those changes don't go live.
 - ``ConvertLabelsToUfm`` Converts nested content labels (``{{title}}``) to Umbraco Flavored Markdown (``{=title}``) used by v14+. Only enable this if you're upgrading right after converting, as v13 can't display these labels.
 - In the ``NameFormatting`` setting the ``{0}`` will be replaced with the nested content data type name. Make sure to keep the ``{0}``. 
 - In the ``AliasFormatting`` setting the ``{0}`` will be replaced with the property alias containing the nested content. Make sure to keep the ``{0}``. 

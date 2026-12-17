@@ -1,5 +1,4 @@
 angular.module("umbraco").controller("autoBlockList.overview.controller", function (
-    $q,
     $http,
     $route,
     editorService,
@@ -26,22 +25,72 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
 
     vm.appSettings = JSON.stringify(appSettings, null, 4);
 
-    $q.all({
-        getAllContentWithNC: $http.get("/umbraco/backoffice/api/AutoBlockListApi/GetAllContentWithNC?page=0"),
-        getAllContentWithTinyMce: $http.get("/umbraco/backoffice/api/AutoBlockListApi/GetAllContentWithTinyMce?page=1"),
-    }).then(function (promises) {
-        vm.loadingMacroTable = false;
-        vm.loadingTable = false;
-        vm.pagedContent = promises.getAllContentWithNC.data;
-        vm.pagedContent.pageNumber += 1;
-        vm.pagedContentWithMacros = promises.getAllContentWithTinyMce.data;
-    }, function (err) {
+    var api = "/umbraco/backoffice/api/AutoBlockListApi/";
+    var loadFailedMessage = "Failed to load. Try again or check logs for further information.";
+
+    function showLoadError(err) {
         if (err.data && (err.data.message || err.data.Detail)) {
             notificationsService.error("Auto block list", err.data.message ?? err.data.Detail);
         } else {
-            notificationsService.error("Auto block list", "Failed to load. Try again or check logs for further information.")
+            notificationsService.error("Auto block list", loadFailedMessage);
         }
-    });
+    }
+
+    // Lists and counts load on their own so one failing doesn't blank the other; again after a run.
+    function load() {
+        reloadCounts();
+        vm.paginator(1);
+        vm.paginatorMacro(1);
+    }
+
+    // Each box's description starts with how many pages are left.
+    // The lead waits for the list, so the counts and the table appear together.
+    function describe(counts, loading, left, text) {
+        if (loading || !counts || counts.total === 0) {
+            return text;
+        }
+        var lead = counts.needConverting > 0
+            ? counts.needConverting + " of " + counts.total + " pages " + left + "."
+            : "Every page is converted.";
+        return lead + " " + text;
+    }
+
+    vm.contentDescription = function () {
+        return describe(vm.ncCounts, vm.loadingTable, "still need converting", "Adds block lists next to the nested content on document types and copies each page's items into them.");
+    };
+
+    vm.macroDescription = function () {
+        return describe(vm.macroCounts, vm.loadingMacroTable, "still have macros", "Converts all macros to block lists. It also converts the content to make it work with block list.");
+    };
+
+    function reloadCounts() {
+        $http.get(api + "GetNCCounts").then(function (response) { vm.ncCounts = response.data; }, showLoadError);
+        $http.get(api + "GetMacroCounts").then(function (response) { vm.macroCounts = response.data; }, showLoadError);
+    }
+
+    // Opens the converting overlay. Close stays hidden while a run goes; the overlay shows it again only if it can't connect.
+    function openConverting(options, onSubmit) {
+        var finish = function () {
+            overlayService.close();
+            document.body.classList.remove("hideClose");
+        };
+
+        document.body.classList.add("hideClose");
+
+        overlayService.open(Object.assign({
+            view: "/App_Plugins/AutoBlockList/components/overlays/converting.html",
+            disableBackdropClick: true,
+            disableEscKey: true,
+            disableSubmitButton: true,
+            submitButtonLabel: "Confirm",
+            closeButtonLabel: "Close",
+            submit: function () {
+                onSubmit();
+                finish();
+            },
+            close: finish
+        }, options));
+    }
 
     vm.toggleSelect = function (selectedArray, content) {
         var pos = vm.findIndex(selectedArray, content.id);
@@ -89,19 +138,21 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
     //Macro
     vm.paginatorMacro = function (page) {
         vm.loadingMacroTable = true;
-        $http.get("/umbraco/backoffice/api/AutoBlockListApi/GetAllContentWithTinyMce?page=" + page).then(function (response) {
+        $http.get(api + "GetAllContentWithTinyMce?page=" + page).then(function (response) {
             vm.pagedContentWithMacros = response.data;
-            vm.pagedContentWithMacros.pageNumber;
             vm.loadingMacroTable = false;
+        }, function (err) {
+            vm.loadingMacroTable = false;
+            showLoadError(err);
         });
     };
 
     vm.nextMacroPage = function () {
-        vm.paginatorMacro(vm.pagedContentWithMacros.pageNumber += 1);
+        vm.paginatorMacro(vm.pagedContentWithMacros.pageNumber + 1);
     };
 
     vm.prevMacroPage = function () {
-        vm.paginatorMacro(vm.pagedContentWithMacros.pageNumber -= 1);
+        vm.paginatorMacro(vm.pagedContentWithMacros.pageNumber - 1);
     };
 
     vm.goToMacroPage = function (pageNumber) {
@@ -114,34 +165,25 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
             title: "Confirm convert",
             view: "/App_Plugins/AutoBlockList/components/overlays/confirmMacro.html",
             submit: function () {
-                var options = {
-                    view: "/App_Plugins/AutoBlockList/components/overlays/converting.html",
+                openConverting({
                     title: "Converting",
                     content: vm.selectedMacroContent,
                     convertType: "Macro",
-                    action: "Convert",
-                    disableBackdropClick: true,
-                    disableEscKey: true,
-                    disableSubmitButton: true,
-                    submitButtonLabel: "Confirm",
-                    closeButtonLabel: "Close",
-                    submit: function (model) {
-                        vm.selectedMacroContent = []
-                        vm.paginatorMacro(vm.pagedContentWithMacros.pageNumber);
-                        overlayService.close();
-                        document.body.classList.remove("hideClose");
-                    },
-                    close: function () {
-                        overlayService.close();
-                    }
-                };
-
-                overlayService.open(options);
+                    action: "Convert"
+                }, function () {
+                    vm.selectedMacroContent = [];
+                    vm.paginatorMacro(vm.pagedContentWithMacros.pageNumber);
+                    reloadCounts();
+                });
             }
         }
 
         overlayService.confirm(confirmOptions);
     }
+
+    vm.convertAllMacros = function () {
+        convertAll("Macro", "/App_Plugins/AutoBlockList/components/overlays/confirmMacro.html", "Convert all macros", vm.macroCounts);
+    };
 
     vm.removeAllMacros = function () {
 
@@ -149,27 +191,13 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
             title: "Confirm delete macros",
             view: "/App_Plugins/AutoBlockList/components/overlays/confirmDeleteMacro.html",
             submit: function () {
-                var options = {
-                    view: "/App_Plugins/AutoBlockList/components/overlays/converting.html",
+                openConverting({
                     title: "Deleting macros...",
                     convertType: "Macro",
-                    action: "RemoveAll",
-                    disableBackdropClick: true,
-                    disableEscKey: true,
-                    disableSubmitButton: true,
-                    submitButtonLabel: "Confirm",
-                    closeButtonLabel: "Close",
-                    submit: function (model) {
-                        $route.reload();
-                        overlayService.close();
-                        document.body.classList.remove("hideClose");
-                    },
-                    close: function () {
-                        overlayService.close();
-                    }
-                };
-
-                overlayService.open(options);
+                    action: "RemoveAll"
+                }, function () {
+                    $route.reload();
+                });
             }
         }
 
@@ -179,23 +207,25 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
     //NC
     vm.paginator = function (page) {
         vm.loadingTable = true;
-        $http.get("/umbraco/backoffice/api/AutoBlockListApi/GetAllContentWithNC?page=" + page).then(function (response) {
+        $http.get(api + "GetAllContentWithNC?page=" + page).then(function (response) {
             vm.pagedContent = response.data;
-            vm.pagedContent.pageNumber += 1;
             vm.loadingTable = false;
+        }, function (err) {
+            vm.loadingTable = false;
+            showLoadError(err);
         });
     };
 
     vm.nextPage = function () {
-        vm.paginator(vm.pagedContent.pageNumber);
+        vm.paginator(vm.pagedContent.pageNumber + 1);
     };
 
     vm.prevPage = function () {
-        vm.paginator(vm.pagedContent.pageNumber -= 2);
+        vm.paginator(vm.pagedContent.pageNumber - 1);
     };
 
     vm.goToPage = function (pageNumber) {
-        vm.paginator(pageNumber - 1);
+        vm.paginator(pageNumber);
     };
 
     vm.convertContent = function () {
@@ -204,33 +234,43 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
             title: "Confirm convert",
             view: "/App_Plugins/AutoBlockList/components/overlays/confirm.html",
             submit: function () {
-                var options = {
-                    view: "/App_Plugins/AutoBlockList/components/overlays/converting.html",
+                openConverting({
                     title: "Converting",
                     content: vm.selectedContent,
                     convertType: "NC",
-                    action: "Convert",
-                    disableBackdropClick: true,
-                    disableEscKey: true,
-                    disableSubmitButton: true,
-                    submitButtonLabel: "Confirm",
-                    closeButtonLabel: "Close",
-                    submit: function (model) {
-                        vm.selectedContent = [];
-                        vm.goToPage(vm.pagedContent.pageNumber);
-                        overlayService.close();
-                        document.body.classList.remove("hideClose");
-                    },
-                    close: function () {
-                        overlayService.close();
-                    }
-                };
-
-                overlayService.open(options);
+                    action: "Convert"
+                }, function () {
+                    vm.selectedContent = [];
+                    load();
+                });
             }
         }
 
         overlayService.confirm(confirmOptions);
+    }
+
+    vm.convertAllContent = function () {
+        convertAll("NC", "/App_Plugins/AutoBlockList/components/overlays/confirm.html", "Convert all pages", vm.ncCounts);
+    };
+
+    // The Convert all buttons end up here: confirm, then run ConvertAll with no content.
+    function convertAll(convertType, confirmView, confirmTitle, counts) {
+        overlayService.confirm({
+            title: confirmTitle,
+            view: confirmView,
+            needConverting: counts ? counts.needConverting : 0,
+            submit: function () {
+                openConverting({
+                    title: "Converting",
+                    convertType: convertType,
+                    action: "ConvertAll"
+                }, function () {
+                    vm.selectedContent = [];
+                    vm.selectedMacroContent = [];
+                    load();
+                });
+            }
+        });
     }
 
     vm.removeAllNestedContent = function () {
@@ -239,30 +279,18 @@ angular.module("umbraco").controller("autoBlockList.overview.controller", functi
             title: "Confirm delete nested content",
             view: "/App_Plugins/AutoBlockList/components/overlays/confirmDeleteNC.html",
             submit: function () {
-                var options = {
-                    view: "/App_Plugins/AutoBlockList/components/overlays/converting.html",
+                openConverting({
                     title: "Deleting nested content...",
                     convertType: "NC",
-                    action: "RemoveAll",
-                    disableBackdropClick: true,
-                    disableEscKey: true,
-                    disableSubmitButton: true,
-                    submitButtonLabel: "Confirm",
-                    closeButtonLabel: "Close",
-                    submit: function (model) {
-                        $route.reload();
-                        overlayService.close();
-                        document.body.classList.remove("hideClose");
-                    },
-                    close: function () {
-                        overlayService.close();
-                    }
-                };
-
-                overlayService.open(options);
+                    action: "RemoveAll"
+                }, function () {
+                    $route.reload();
+                });
             }
         }
 
         overlayService.confirm(confirmOptions);
     }
+
+    load();
 });

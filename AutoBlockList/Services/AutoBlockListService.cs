@@ -31,6 +31,7 @@ namespace AutoBlockList.Services
         private readonly PropertyEditorCollection _propertyEditorCollection;
         private readonly IOptions<AutoBlockListSettings> _autoBlockListSettings;
         private readonly IConfigurationEditorJsonSerializer _configurationEditorJsonSerializer;
+        private readonly ILocalizationService _localizationService;
 
         public AutoBlockListService(ILogger<AutoBlockListService> logger,
 			IContentService contentService,
@@ -41,7 +42,8 @@ namespace AutoBlockList.Services
             IDataValueEditorFactory dataValueEditorFactory,
             PropertyEditorCollection propertyEditorCollection,
             IOptions<AutoBlockListSettings> autoBlockListSettings,
-            IConfigurationEditorJsonSerializer configurationEditorJsonSerializer)
+            IConfigurationEditorJsonSerializer configurationEditorJsonSerializer,
+            ILocalizationService localizationService)
         {
             _logger = logger;
             _contentService = contentService;
@@ -53,6 +55,7 @@ namespace AutoBlockList.Services
             _propertyEditorCollection = propertyEditorCollection;
 			_autoBlockListSettings = autoBlockListSettings;
             _configurationEditorJsonSerializer = configurationEditorJsonSerializer;
+            _localizationService = localizationService;
         }
 
         public string GetNameFormatting() => _autoBlockListSettings.Value.NameFormatting;
@@ -118,6 +121,18 @@ namespace AutoBlockList.Services
 				{
 					_dataTypeService.Save(blDataType);
 
+					// Save returns nothing and a notification handler can cancel it, so check it got an Id.
+					if (!blDataType.HasIdentity)
+					{
+						_logger.LogWarning("Saving the Block list data type '{Name}' did nothing, a DataTypeSavingNotification handler probably cancelled it.", blDataType.Name);
+
+						convertReport.ErrorMessage = AutoBlockListConstants.CheckLogs;
+						convertReport.Status = AutoBlockListConstants.Status.Failed;
+
+						_hubContext.Client?.AddReport(convertReport);
+						return convertReport;
+					}
+
 					convertReport.Status = AutoBlockListConstants.Status.Success;
 
 					_hubContext.Client?.AddReport(convertReport);
@@ -136,6 +151,8 @@ namespace AutoBlockList.Services
 
 				convertReport.ErrorMessage = AutoBlockListConstants.CheckLogs;
 				convertReport.Status = AutoBlockListConstants.Status.Failed;
+
+				_hubContext.Client?.AddReport(convertReport);
 
 				return convertReport;
 			}
@@ -196,7 +213,6 @@ namespace AutoBlockList.Services
 			catch (Exception ex)
 			{
 				_logger.LogError(ex, "Failed to add block list to document type");
-				_hubContext.Client?.Done("failed");
 				convertReport.ErrorMessage = AutoBlockListConstants.CheckLogs;
 				convertReport.Status = AutoBlockListConstants.Status.Failed;
 			}
@@ -206,48 +222,83 @@ namespace AutoBlockList.Services
 			return convertReport;
 		}
 
-		public IEnumerable<CustomDisplayDataType> GetAllDataTypesWithAlias(string alias)
-        {
-            var dataTypes = new List<CustomDisplayDataType>();
-            foreach (var dataType in _dataTypeService.GetAll().Where(x => x.EditorAlias == alias))
-                dataTypes.Add(new CustomDisplayDataType()
-                {
-                    Id = dataType.Id,
-                    Name = dataType.Name,
-                    Icon = dataType.Editor?.Icon
-                });
+		/// <summary>
+		/// Converts the page via <see cref="ConvertContent"/>. It no longer reports the page over the hub
+		/// and no longer throws on a failed save; the outcome is returned through ConvertContent's report line.
+		/// </summary>
+		public void TransferContent(int id) => ConvertContent(id);
 
-            return dataTypes;
-        }
-
-		public void TransferContent(int id)
+		public ConvertReport ConvertContent(int id)
 		{
-			var node = _contentService.GetById(id);
-			if (node == null)
+			var pageReport = new ConvertReport()
 			{
-				var convertReport = new ConvertReport()
-				{
-					Task = "Converting content",
-					ErrorMessage = string.Format("Failed to find node with id {0}", id),
-					Status = AutoBlockListConstants.Status.Failed
-				};
+				Task = ConvertRunner.PageTask(id.ToString()),
+				Status = AutoBlockListConstants.Status.Failed,
+				IsItem = true
+			};
 
-				_hubContext.Client?.AddReport(convertReport);
-
-                return;
-			}
-
-			var allNCProperties = node.Properties.Where(x => x.PropertyType.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent); ;
-
-			foreach (var ncProperty in allNCProperties)
+			try
 			{
-				if (ncProperty.PropertyType.VariesByCulture())
+				var node = _contentService.GetById(id);
+				if (node == null)
 				{
-					foreach (var culture in node.AvailableCultures)
+					pageReport.ErrorMessage = string.Format("Failed to find node with id {0}", id);
+					return pageReport;
+				}
+
+				pageReport.Task = ConvertRunner.PageTask(node.Name ?? id.ToString());
+
+				var hasUnpublishedChanges = _contentService.HasUnpublishedChanges(node);
+				var copied = false;
+				string? missingElementType = null;
+				string? failedProperty = null;
+
+				var allNCProperties = node.Properties.Where(x => x.PropertyType.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent).ToList();
+
+				foreach (var ncProperty in allNCProperties)
+				{
+					if (ncProperty.PropertyType.VariesByCulture())
+					{
+						foreach (var culture in node.AvailableCultures)
+						{
+							var report = new ConvertReport()
+							{
+								Task = string.Format("Converting '{0}' for culture '{1}' to block list content", ncProperty.PropertyType.Name, culture),
+								Status = AutoBlockListConstants.Status.Failed
+							};
+
+							_hubContext.Client?.UpdateItem(report.Task);
+
+							try
+							{
+								var value = ConvertPropertyValueToBlockList(ncProperty, culture, out var missingAlias);
+								missingElementType ??= missingAlias;
+								if (!string.IsNullOrEmpty(value))
+								{
+									node.SetValue(string.Format(GetAliasFormatting(), ncProperty.Alias), value, culture);
+									copied = true;
+									report.Status = AutoBlockListConstants.Status.Success;
+								}
+								else
+								{
+									report.Status = AutoBlockListConstants.Status.Skipped;
+								}
+							}
+							catch (Exception ex)
+							{
+								_logger.LogError(ex, "Failed to convert content '{0}' for culture '{1}' to block list", ncProperty.PropertyType.Name, culture);
+								report.ErrorMessage = AutoBlockListConstants.CheckLogs;
+								failedProperty ??= ncProperty.PropertyType.Name;
+							}
+
+							_hubContext.Client?.AddReport(report);
+						}
+					}
+					else
 					{
 						var report = new ConvertReport()
 						{
-							Task = string.Format("Converting '{0}' for culture '{1}' to block list content", ncProperty.PropertyType.Name, culture),
+							Task = string.Format("Converting '{0}' to block list content", ncProperty.PropertyType.Name),
 							Status = AutoBlockListConstants.Status.Failed
 						};
 
@@ -255,10 +306,12 @@ namespace AutoBlockList.Services
 
 						try
 						{
-							var value = ConvertPropertyValueToBlockList(ncProperty, culture);
+							var value = ConvertPropertyValueToBlockList(ncProperty, null, out var missingAlias);
+							missingElementType ??= missingAlias;
 							if (!string.IsNullOrEmpty(value))
 							{
-								node.SetValue(string.Format(GetAliasFormatting(), ncProperty.Alias), value, culture);
+								node.SetValue(string.Format(GetAliasFormatting(), ncProperty.Alias), value);
+								copied = true;
 								report.Status = AutoBlockListConstants.Status.Success;
 							}
 							else
@@ -268,71 +321,67 @@ namespace AutoBlockList.Services
 						}
 						catch (Exception ex)
 						{
-							_logger.LogError(ex, "Failed to convert content '{0}' for culture '{1}' to block list", ncProperty.PropertyType.Name);
+							_logger.LogError(ex, "Failed to convert content '{0}' to block list", ncProperty.PropertyType.Name);
 							report.ErrorMessage = AutoBlockListConstants.CheckLogs;
+							failedProperty ??= ncProperty.PropertyType.Name;
 						}
 
 						_hubContext.Client?.AddReport(report);
 					}
 				}
-				else
+
+				if (missingElementType != null)
 				{
-					var report = new ConvertReport()
-					{
-						Task = string.Format("Converting '{0}' to block list content", ncProperty.PropertyType.Name),
-						Status = AutoBlockListConstants.Status.Failed
-					};
-
-					_hubContext.Client?.UpdateItem(report.Task);
-
-					try
-					{
-						var value = ConvertPropertyValueToBlockList(ncProperty);
-						if (!string.IsNullOrEmpty(value))
-						{
-							node.SetValue(string.Format(GetAliasFormatting(), ncProperty.Alias), value);
-							report.Status = AutoBlockListConstants.Status.Success;
-						}
-						else
-						{
-							report.Status = AutoBlockListConstants.Status.Skipped;
-						}
-					}
-					catch (Exception ex)
-					{
-						_logger.LogError(ex, "Failed to convert content '{0}' to block list", ncProperty.PropertyType.Name);
-						report.ErrorMessage = AutoBlockListConstants.CheckLogs;
-					}
-
-					_hubContext.Client?.AddReport(report);
+					pageReport.ErrorMessage = string.Format("Element type '{0}' not found. {1}", missingElementType, AutoBlockListConstants.CheckLogs);
+					return pageReport;
 				}
+
+				if (failedProperty != null)
+				{
+					pageReport.ErrorMessage = string.Format("Property '{0}' wasn't converted. {1}", failedProperty, AutoBlockListConstants.CheckLogs);
+					return pageReport;
+				}
+
+				if (!copied)
+				{
+					pageReport.Status = AutoBlockListConstants.Status.Skipped;
+					pageReport.ErrorMessage = "No nested content to copy";
+					return pageReport;
+				}
+
+				var save = _contentService.SaveConverted(_localizationService, node, GetSaveAndPublishSetting(), hasUnpublishedChanges);
+				pageReport.ErrorMessage = PageSaveHelper.SaveMessage(save);
+				if (!save.Saved)
+					return pageReport;
+
+				// Saved but not published still counts as converted: the dashboard reads the saved draft.
+				pageReport.Status = AutoBlockListConstants.Status.Success;
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, "Failed to convert page with id '{0}' to block list", id);
+				pageReport.ErrorMessage = AutoBlockListConstants.CheckLogs;
+				pageReport.Status = AutoBlockListConstants.Status.Failed;
 			}
 
-			if (!node.IsDirty())
-				return;
-
-			if (node.Published && GetSaveAndPublishSetting())
-			{
-				_contentService.SaveAndPublish(node);
-			}
-			else
-			{
-				_contentService.Save(node);
-			}
+			return pageReport;
 		}
 
-
 		public string ConvertPropertyValueToBlockList(IProperty property, string? culture = null)
-        {
-            var value = property.GetValue(culture);
-            if (value == null)
-                return string.Empty;
+			=> ConvertPropertyValueToBlockList(property, culture, out _);
 
-            var ncValues = JsonConvert.DeserializeObject<IEnumerable<Dictionary<string, string>>>(value.ToString());
-            var contentData = ConvertNCDataToBLData(ncValues);
+		public string ConvertPropertyValueToBlockList(IProperty property, string? culture, out string? missingElementTypeAlias)
+		{
+			missingElementTypeAlias = null;
+			var value = property.GetValue(culture);
+			if (value == null)
+				return string.Empty;
 
-            return contentData == null ? string.Empty : SerializeBlockList(contentData);
-        }
+			var ncValues = JsonConvert.DeserializeObject<IEnumerable<Dictionary<string, string>>>(value.ToString());
+			var contentData = ConvertNCDataToBLData(ncValues, out missingElementTypeAlias);
+
+			return contentData is { Count: > 0 } ? SerializeBlockList(contentData) : string.Empty;
+		}
 
         private static string SerializeBlockList(List<Dictionary<string, string>> contentData)
         {
@@ -348,8 +397,9 @@ namespace AutoBlockList.Services
             });
         }
 
-        private List<Dictionary<string, string>> ConvertNCDataToBLData(IEnumerable<Dictionary<string, string>> ncValues)
+        private List<Dictionary<string, string>> ConvertNCDataToBLData(IEnumerable<Dictionary<string, string>> ncValues, out string? missingElementTypeAlias)
         {
+            missingElementTypeAlias = null;
             if (ncValues == null)
                 return null;
 
@@ -363,6 +413,7 @@ namespace AutoBlockList.Services
                 if (contentType == null)
                 {
                     _logger.LogError("Could not find Nested Content element type '{0}'", rawContentType);
+                    missingElementTypeAlias = rawContentType;
                     return null;
                 }
 
@@ -372,7 +423,12 @@ namespace AutoBlockList.Services
                     {"udi", new GuidUdi("element", Guid.NewGuid()).ToString() },
                 };
 
-                foreach (var value in ncValue.Where(x => !AutoBlockListConstants.DefaultNC.Contains(x.Key)))
+                var blockListAliases = contentType.CompositionPropertyTypes
+                    .Where(x => x.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent)
+                    .Select(x => string.Format(GetAliasFormatting(), x.Alias))
+                    .ToHashSet();
+
+                foreach (var value in ncValue.Where(x => !AutoBlockListConstants.DefaultNC.Contains(x.Key) && !blockListAliases.Contains(x.Key)))
                 {
                     var elementProperty = contentType.CompositionPropertyTypes.FirstOrDefault(x => x.Alias == value.Key);
 
@@ -384,7 +440,8 @@ namespace AutoBlockList.Services
                     }
 
                     var nestedNCValues = JsonConvert.DeserializeObject<IEnumerable<Dictionary<string, string>>>(value.Value);
-                    var nestedContentData = ConvertNCDataToBLData(nestedNCValues);
+                    var nestedContentData = ConvertNCDataToBLData(nestedNCValues, out var nestedMissing);
+                    missingElementTypeAlias ??= nestedMissing;
 
                     if (nestedContentData == null)
                     {
@@ -452,16 +509,6 @@ namespace AutoBlockList.Services
             return dataTypes.DistinctBy(x => x.Id);
         }
 
-		public IEnumerable<int> GetComposedOf(IEnumerable<int> ids)
-		{
-			var contentTypes = new List<int>();
-
-			foreach (int id in ids)
-				contentTypes.AddRange(_contentTypeService.GetComposedOf(id).Select(x => x.Id));
-
-			return contentTypes;
-		}
-
 		public IEnumerable<IPropertyType> GetPropertyTypes(IContentType contentType)
         {
             var propertyTypes = new List<IPropertyType>();
@@ -488,44 +535,6 @@ namespace AutoBlockList.Services
             }
 
             return contentTypes;
-        }
-
-        public bool HasBLContent(IContent item)
-        {
-            var ok = new List<bool>();
-
-            var ncProperties = item.Properties.Where(x => x.PropertyType.PropertyEditorAlias == PropertyEditors.Aliases.NestedContent);
-
-            foreach (var property in ncProperties)
-            {
-                var blProperty = item.Properties.FirstOrDefault(x => x.Alias == string.Format(GetAliasFormatting(), property.Alias));
-                if (blProperty != null)
-                {
-                    if (property.PropertyType.VariesByCulture())
-                    {
-                        foreach (var language in item.AvailableCultures)
-                        {
-                            var ncValue = property.GetValue(language);
-                            var blValue = blProperty.GetValue(language);
-
-                            ok.Add(ncValue != null && blValue != null || ncValue == null && blValue == null);
-                        }
-                    }
-                    else
-                    {
-                        var ncValue = property.GetValue();
-                        var blValue = blProperty.GetValue();
-
-                        ok.Add(ncValue != null && blValue != null || ncValue == null && blValue == null);
-                    }
-                }
-                else
-                {
-                    ok.Add(false);
-                }
-            }
-
-            return ok.All(x => x);
         }
     }
 }

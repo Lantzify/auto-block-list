@@ -19,8 +19,8 @@
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<PackageProjectUrl>https://github.com/Lantzify/auto-block-list</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/Lantzify/auto-block-list</RepositoryUrl>
-		<Description>Auto block list is an Umbraco package made for v10+. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.</Description>
-		<Summary>Auto block list is an Umbraco package made for v10+. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.</Summary>
+		<Description>Auto block list is an Umbraco package made for v13. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.</Description>
+		<Summary>Auto block list is an Umbraco package made for v13. Made to help automate the process of converting nested content and macros into block list components. In addition, it transfers the content to the new block list format.</Summary>
 		<PackageTags>umbraco package umbraco-marketplace</PackageTags>
 		<EmbedUntrackedSources>true</EmbedUntrackedSources>
 		<IncludeSymbols>true</IncludeSymbols>
