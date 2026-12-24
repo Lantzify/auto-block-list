@@ -16,6 +16,7 @@
 		<Version>2.0.0</Version>
 		<Title>Auto block list</Title>
 		<Authors>Lantzify</Authors>
+		<PackageIcon>logo.png</PackageIcon>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<PackageProjectUrl>https://github.com/Lantzify/auto-block-list</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/Lantzify/auto-block-list</RepositoryUrl>
@@ -35,6 +36,10 @@
 
 		<ItemGroup>
 				<None Include="..\umbraco-marketplace-readme.md" Pack="true" PackagePath="\" />
+				<None Include="..\assets\logo.png">
+						<Pack>True</Pack>
+						<PackagePath></PackagePath>
+				</None>
 		</ItemGroup>
 
 </Project>
